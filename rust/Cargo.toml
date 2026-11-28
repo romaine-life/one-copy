@@ -1,0 +1,20 @@
+[package]
+name = "one-copy"
+version = "0.1.0"
+edition = "2024"
+description = "One copy of each interactive home app: the per-user single-copy lock, as the Go package holds it"
+license = "MIT"
+repository = "https://forgejo.romaine.life/romaine-life/one-copy"
+publish = false
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Memory",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

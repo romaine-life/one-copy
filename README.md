@@ -97,9 +97,11 @@ to give the foreground away. On macOS and Linux there is no window to find:
 | Path | Holds |
 | --- | --- |
 | `onecopy.go` | The Go package: names, `Claim`, `ClaimOrExit` |
-| `lock_windows.go`, `lock_unix.go`, `lock_other.go` | Go's lock per platform |
+| `lock_windows.go`, `lock_unix.go`, `lock_other.go` | Go's lock per platform (`other` is any platform no home app runs on, where a claim reports it has no lock and the app starts) |
+| `onecopy_test.go` | Go's tests; its `TestMain` is also the child process they start |
 | `rust/` | The Rust crate (a workspace member of the root `Cargo.toml`) |
-| `rust/src/windows.rs`, `rust/src/unix.rs` | Rust's lock per platform, and the window search |
+| `rust/src/windows.rs`, `rust/src/unix.rs`, `rust/src/other.rs` | Rust's lock per platform; on Windows also the recorded process id and the window search |
+| `rust/src/tests.rs` | Rust's tests; its `child` test is also the child process they start |
 
 ## Testing
 
@@ -111,9 +113,12 @@ cargo test && cargo clippy --all-targets -- -D warnings
 Each language's tests claim a name twice and see the second refused, release it and see
 it taken, see `ONE_COPY_SCOPE` give a separate lock, see a claim made while the holder is
 ending succeed, and run a child process to see `ClaimOrExit` / `claim_or_exit` print its
-line and exit 1, and to see a lock freed when its holder exits without letting it go. The
-Rust tests on Windows also read back the holder's recorded process id. Nothing opens a
-window: bringing one forward is checked by hand in the first desktop app that takes it.
+line and exit 1, and to see a lock freed when its holder exits without letting it go.
+Go's also see a lock nothing refers to stay held through garbage collection, and Rust's on
+Windows read back the holder's recorded process id. Every name is unique to the test run,
+so a run beside his open apps never touches their locks, and on macOS and Linux no lock
+file outlives the run. Nothing opens a window: bringing one forward is checked by hand in
+the first desktop app that takes it.
 
 ## How it ships
 

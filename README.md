@@ -1,0 +1,126 @@
+# one-copy
+
+One copy of each interactive home app, and the library every app holds it with
+([FP-17](https://openproject.home.romaine.life/wp/FP-17),
+[AHT-218](https://openproject.home.romaine.life/wp/AHT-218)). Nelson decided every
+interactive app in the at menu is one copy: the menu brings its one window to you, and a
+second copy opened some other way (typed in a shell, started by a script or a Claude
+session) refuses to start. A terminal app prints `<app> is already open` and exits; a
+desktop app (String Lab) brings the running copy's window forward instead.
+
+A Go module and a Rust crate with the same behavior, taken as
+[logline](https://forgejo.romaine.life/romaine-life/logline) is. mGBA, in C, keeps its own
+code for the same lock.
+
+## Using it
+
+Call it at the start of the app's interactive run, never at the top of `main`: a
+subcommand, a `--list`, a `version`, a `--demo` or an engine the app starts must still run
+while the app is open (guitar-tabs' `import`, shows-remote's `status`, fisch-coach's
+`engine`). The lock is held until the process ends.
+
+**Go** (`github.com/romaine-life/one-copy`, package `onecopy`):
+
+```text
+require github.com/romaine-life/one-copy v0.1.0
+```
+
+```go
+import onecopy "github.com/romaine-life/one-copy"
+
+func openUI() {
+	onecopy.ClaimOrExit("guitar-tabs") // "guitar-tabs is already open" on stderr, exit 1
+	...
+}
+```
+
+**Rust** (`one-copy`, by git tag):
+
+```toml
+one-copy = { git = "https://forgejo.romaine.life/romaine-life/one-copy", tag = "v0.1.0" }
+```
+
+```rust
+// A terminal app: "tuner is already open" on stderr, exit 1.
+one_copy::claim_or_exit("tuner");
+
+// A desktop app: brings the running copy's window forward and exits 0. An error is a
+// lock that couldn't be checked; the app runs on and logs it.
+if let Err(error) = one_copy::claim_or_focus("string-lab") {
+    log.warn("one-copy check failed", &[("error", &error)]);
+}
+```
+
+| Go | Rust | Does |
+| --- | --- | --- |
+| `ClaimOrExit(name string)` | `claim_or_exit(name: &str)` | Holds the lock for the process's life, or prints `<name> is already open` to stderr and exits 1 |
+| | `claim_or_focus(name: &str) -> Result<(), Error>` | Holds the lock for the process's life, or brings the running copy's window forward and exits 0 |
+| `Claim(name string) (*Lock, error)` | `claim(name: &str) -> Result<Lock, Error>` | The lock as a value: `ErrAlreadyOpen` / `Error::AlreadyOpen` when another copy holds it |
+| `(*Lock).Release()` | `drop(lock)` | Lets it go before the process ends |
+| | `focus_running(name: &str) -> bool` | Brings the holder's window forward; `false` when it found none |
+
+A name is letters, digits, `.`, `_` and `-`: the app's own name, as the at menu knows it.
+When the lock can't be checked at all (the OS refused to make it), `ClaimOrExit` and
+`claim_or_exit` print `<name>: couldn't check for another open copy (<error>); starting
+anyway` and the app runs, as at-terminal's lock does: a lock that fails never keeps him
+out of his app.
+
+## The lock
+
+- **Windows:** the named mutex `Local\one-copy-<name>`, in his sign-in session's
+  namespace. The handle isn't inherited, so a program the app starts never holds it, and
+  Windows destroys the mutex with its last handle when the app ends, crash included.
+- **macOS and Linux:** an `flock` on `one-copy/<name>.lock` in `$XDG_RUNTIME_DIR`, else
+  the user's cache folder (`~/Library/Caches`, `$XDG_CACHE_HOME` or `~/.cache`), opened
+  close-on-exec. The lock goes with the process; the file stays, empty.
+- **A copy still ending:** finding the lock held, a claim tries again for 5 seconds before
+  it says another copy is open. looper and tuner update themselves with
+  `tmux respawn-pane -k`, which terminates the old copy and starts the new one in the same
+  step (at-tmux `win32/win32-pty.c:416-418`), so the new copy starts while the old one's
+  lock is still going. A real second copy waits those 5 seconds before its line.
+- **Test runs:** `ONE_COPY_SCOPE`, when set, is appended to the name
+  (`one-copy-tuner-<scope>`), so a copy started on a throwaway tmux server runs beside his
+  instead of being refused, as `FZT_FILES_DATA` moves fzt-files' data. It takes the same
+  characters as a name.
+
+## Desktop apps (Rust)
+
+A claim that takes the lock on Windows also records its process id in the named shared
+memory `Local\one-copy-<name>-pid`. `focus_running` reads it, finds that process's visible
+top-level window (`EnumWindows`, `GetWindowThreadProcessId`), restores it if minimized and
+calls `SetForegroundWindow`. The second copy was just started by him, so it holds the right
+to give the foreground away. On macOS and Linux there is no window to find:
+`focus_running` returns `false` and `claim_or_focus` just exits 0.
+
+## How it fits together
+
+| Path | Holds |
+| --- | --- |
+| `onecopy.go` | The Go package: names, `Claim`, `ClaimOrExit` |
+| `lock_windows.go`, `lock_unix.go`, `lock_other.go` | Go's lock per platform |
+| `rust/` | The Rust crate (a workspace member of the root `Cargo.toml`) |
+| `rust/src/windows.rs`, `rust/src/unix.rs` | Rust's lock per platform, and the window search |
+
+## Testing
+
+```sh
+go test ./...
+cargo test && cargo clippy --all-targets -- -D warnings
+```
+
+Each language's tests claim a name twice and see the second refused, release it and see
+it taken, see `ONE_COPY_SCOPE` give a separate lock, see a claim made while the holder is
+ending succeed, and run a child process to see `ClaimOrExit` / `claim_or_exit` print its
+line and exit 1, and to see a lock freed when its holder exits without letting it go. The
+Rust tests on Windows also read back the holder's recorded process id. Nothing opens a
+window: bringing one forward is checked by hand in the first desktop app that takes it.
+
+## How it ships
+
+pipeline-templates' `go`, `rust` and `release` suites, topic `release-module`, with tests
+on Linux and Windows: every pull request runs both languages' tests and lints, and a merge
+that changes the code takes the next tag (`v0.1.N`) and publishes it with its source. Each
+fleet repository whose `go.mod` requires the module gets a take-up PR; Rust users move
+their git tag. Go fetches the module by its GitHub path (a push mirror of this
+repository), which the go suite maps to Forgejo; Cargo fetches from Forgejo directly. The
+repository is public on both, so a build reads it with no credentials.

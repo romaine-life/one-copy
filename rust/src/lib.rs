@@ -13,10 +13,14 @@
 //! Linux. Neither is inherited by a program the app starts, and the OS lets either go
 //! when the process ends, crash included.
 //!
-//! A claim that finds the lock held tries again for 5 seconds: looper and tuner update
+//! A claim that finds the lock held answers at once when the holder is running. On
+//! Windows it reads the holder's recorded process id and sees that process running and
+//! the same program; only when it can't (no id yet, a holder ending, an id given to some
+//! other program since) does it try again, for up to 5 seconds. looper and tuner update
 //! themselves with `tmux respawn-pane -k`, which terminates the old copy and starts the
 //! new one in the same step (at-tmux `win32/win32-pty.c:416-418`), so the new copy starts
-//! while the old one's lock is still going.
+//! while the old one's lock is still going. On macOS and Linux the `flock` records no
+//! holder, so a claim there always tries again for the 5 seconds.
 //!
 //! `ONE_COPY_SCOPE`, when set, is appended to the name, so a copy started on a throwaway
 //! tmux server for a test runs beside his.
@@ -44,7 +48,7 @@ mod tests;
 /// The environment variable whose value, when set, is appended to every lock name.
 pub const SCOPE_VARIABLE: &str = "ONE_COPY_SCOPE";
 
-/// How long a claim keeps trying a held lock, and how often.
+/// How long a claim keeps trying a lock whose holder isn't seen running, and how often.
 const RETRY: Duration = Duration::from_secs(5);
 const POLL: Duration = Duration::from_millis(50);
 
@@ -94,7 +98,8 @@ impl std::error::Error for Error {
 }
 
 /// Takes the per-user lock called `name` for this process. [`Error::AlreadyOpen`] when
-/// another copy still holds it after 5 seconds.
+/// another copy holds it: at once when that copy is seen running, else when it still
+/// holds it after 5 seconds.
 pub fn claim(name: &str) -> Result<Lock, Error> {
     claim_within(name, RETRY)
 }
@@ -167,7 +172,7 @@ fn take_within(full: &str, wait: Duration) -> Result<Lock, Error> {
                 });
             }
         }
-        if Instant::now() >= deadline {
+        if imp::holder_running(full) || Instant::now() >= deadline {
             return Err(Error::AlreadyOpen);
         }
         std::thread::sleep(POLL);

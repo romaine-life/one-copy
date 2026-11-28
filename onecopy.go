@@ -11,10 +11,14 @@
 // Neither is inherited by a program the app starts, and the OS lets either go when the
 // process ends, crash included.
 //
-// A claim that finds the lock held tries again for 5 seconds: looper and tuner update
+// A claim that finds the lock held answers at once when the holder is running. On
+// Windows it reads the holder's recorded process id and sees that process running and
+// the same program; only when it can't (no id yet, a holder ending, an id given to some
+// other program since) does it try again, for up to 5 seconds. looper and tuner update
 // themselves with tmux respawn-pane -k, which terminates the old copy and starts the new
 // one in the same step (at-tmux win32/win32-pty.c:416-418), so the new copy starts while
-// the old one's lock is still going.
+// the old one's lock is still going. On macOS and Linux the flock records no holder, so a
+// claim there always tries again for the 5 seconds.
 //
 // ONE_COPY_SCOPE, when set, is appended to the name, so a copy started on a throwaway
 // tmux server for a test runs beside his.
@@ -34,7 +38,8 @@ var ErrAlreadyOpen = errors.New("already open")
 // every lock name.
 const ScopeVariable = "ONE_COPY_SCOPE"
 
-// retry is how long a claim keeps trying a held lock, and poll how often.
+// retry is how long a claim keeps trying a lock whose holder isn't seen running, and
+// poll how often.
 const (
 	retry = 5 * time.Second
 	poll  = 50 * time.Millisecond
@@ -46,8 +51,9 @@ type Lock struct {
 	held held
 }
 
-// held is a platform's lock (lock_windows.go, lock_unix.go); its take returns a nil held
-// when another copy has the lock.
+// held is a platform's lock (lock_windows.go, lock_unix.go). The platform's take returns
+// a nil held when another copy has the lock, and its holderRunning says whether that copy
+// is seen running.
 type held interface{ release() }
 
 // Release lets the lock go before the process ends. Calling it again does nothing.
@@ -60,8 +66,9 @@ func (l *Lock) Release() {
 }
 
 // Claim takes the per-user lock called name for this process. It returns
-// [ErrAlreadyOpen] when another copy still holds it after 5 seconds, and another error
-// when name isn't usable or the OS couldn't make the lock.
+// [ErrAlreadyOpen] when another copy holds it: at once when that copy is seen running,
+// else when it still holds it after 5 seconds. Another error is a name that isn't usable
+// or a lock the OS couldn't make.
 func Claim(name string) (*Lock, error) {
 	return claimWithin(name, retry)
 }
@@ -100,7 +107,7 @@ func claimWithin(name string, wait time.Duration) (*Lock, error) {
 		if h != nil {
 			return &Lock{held: h}, nil
 		}
-		if !time.Now().Before(deadline) {
+		if holderRunning(full) || !time.Now().Before(deadline) {
 			return nil, ErrAlreadyOpen
 		}
 		time.Sleep(poll)

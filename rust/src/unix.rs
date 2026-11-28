@@ -70,6 +70,12 @@ fn cache_dir() -> std::io::Result<PathBuf> {
     }
 }
 
+/// The flock records no holder to look up, so a claim that finds the lock held tries
+/// again for the whole retry.
+pub fn holder_running(_full: &str) -> bool {
+    false
+}
+
 /// There is no window to find.
 pub fn focus(_full: &str) -> bool {
     false

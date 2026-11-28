@@ -1,5 +1,6 @@
 use super::*;
-use std::process::Command;
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Child, Command, Stdio};
 
 /// A name no running app and no other test uses. On macOS and Linux its lock files (the
 /// name's, and each scope's given to [`Name::scoped`]) are removed when it's dropped.
@@ -57,9 +58,52 @@ fn child() {
         "claim-or-exit" => claim_or_exit_within(&name, Duration::ZERO),
         // Without a drop: the lock goes with the process.
         "hold-and-exit" => std::mem::forget(claim_within(&name, Duration::ZERO).unwrap()),
+        // Holds the lock, says so, and runs until the test ends it.
+        "hold" => {
+            let _held = claim_within(&name, Duration::ZERO).unwrap();
+            println!("{HELD}");
+            std::io::stdout().flush().unwrap();
+            let _ = std::io::stdin().read_line(&mut String::new());
+        }
         _ => panic!("unknown child mode {mode}"),
     }
     std::process::exit(0);
+}
+
+/// What a `hold` child prints once it holds the lock. The test harness writes its own
+/// text on the same line before it.
+const HELD: &str = "one-copy-test-held";
+
+/// A process the test ends when it's dropped, killed if it's still running.
+struct Running(Child);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Starts this test binary as a [`child`] holding the lock `name`, and returns once it
+/// holds it.
+fn start_holder(name: &str) -> Running {
+    let mut holder = Running(
+        Command::new(std::env::current_exe().unwrap())
+            .args(["tests::child", "--exact", "--nocapture", "--test-threads=1"])
+            .env("ONE_COPY_TEST_CHILD", "hold")
+            .env("ONE_COPY_TEST_NAME", name)
+            .env(SCOPE_VARIABLE, "")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("start the holder"),
+    );
+    let stdout = BufReader::new(holder.0.stdout.take().unwrap());
+    let held = stdout
+        .lines()
+        .any(|line| line.is_ok_and(|line| line.contains(HELD)));
+    assert!(held, "the holder ended without taking the lock");
+    holder
 }
 
 /// Runs this test binary as [`child`], with `scope` as ONE_COPY_SCOPE, and returns its
@@ -110,17 +154,74 @@ fn the_scope_comes_from_one_copy_scope() {
     );
 }
 
+/// tmux respawn-pane -k's update: the holder is terminated and the new copy claims at
+/// once, while the old one's lock may still be held.
 #[test]
-fn a_claim_while_the_holder_ends_takes_the_lock() {
-    let name = Name::new("ending");
-    let lock = must_take(&name.name);
-    let ending = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(200));
-        drop(lock);
-    });
+fn a_claim_while_the_holder_is_terminated_takes_the_lock() {
+    let name = Name::new("terminated");
+    let mut holder = start_holder(&name.name);
+    holder.0.kill().unwrap();
     let taken = take_within(&name.name, RETRY);
-    ending.join().unwrap();
     assert!(taken.is_ok(), "claim while the holder ends: {taken:?}");
+}
+
+/// A second copy of a running app is told at once, not after the retry. The bound is
+/// generous: the answer takes milliseconds, the retry 5 seconds.
+#[cfg(windows)]
+#[test]
+fn a_running_holder_is_answered_at_once() {
+    let name = Name::new("running");
+    let _holder = start_holder(&name.name);
+    let start = Instant::now();
+    let taken = take_within(&name.name, RETRY);
+    let took = start.elapsed();
+    assert!(
+        matches!(taken, Err(Error::AlreadyOpen)),
+        "claim while a copy runs: got {taken:?}, want AlreadyOpen"
+    );
+    assert!(
+        took < Duration::from_millis(1500),
+        "a running holder took {took:?} to answer"
+    );
+}
+
+/// A holder the claim can't see running is waited for, and its lock taken once it goes:
+/// one that hasn't recorded its id yet, one whose recorded process has ended, and one
+/// whose id now names some other program.
+#[cfg(windows)]
+#[test]
+fn a_holder_not_seen_running_is_waited_for() {
+    let mut ended = Command::new(std::env::current_exe().unwrap())
+        .arg("--list")
+        .stdout(Stdio::null())
+        .spawn()
+        .expect("start a process that ends");
+    let gone = ended.id();
+    ended.wait().unwrap();
+    drop(ended);
+    let other = Running(
+        Command::new("cmd.exe")
+            .args(["/c", "pause"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .expect("start another program"),
+    );
+    for (case, pid) in [
+        ("no id", None),
+        ("ended", Some(gone)),
+        ("another program", Some(other.0.id())),
+    ] {
+        let name = Name::new(&format!("not-running-{}", case.replace(' ', "-")));
+        let held = windows::hold_as(&name.name, pid);
+        let ending = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(held);
+        });
+        let taken = take_within(&name.name, RETRY);
+        ending.join().unwrap();
+        assert!(taken.is_ok(), "{case}: got {taken:?}, want the lock");
+    }
 }
 
 #[test]

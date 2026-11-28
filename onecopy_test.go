@@ -1,14 +1,16 @@
 package onecopy
 
 import (
+	"bufio"
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"runtime"
+	"strings"
 	"testing"
-	"time"
 )
 
 // TestMain is also the child process the tests below start: ONE_COPY_TEST_CHILD says
@@ -25,6 +27,14 @@ func TestMain(m *testing.M) {
 			os.Exit(2)
 		}
 		os.Exit(0) // without Release: the lock goes with the process
+	case "hold":
+		if _, err := claimWithin(name, 0); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		fmt.Println(heldLine)
+		_, _ = io.Copy(io.Discard, os.Stdin) // runs until the test ends it
+		os.Exit(0)
 	}
 	os.Exit(m.Run())
 }
@@ -51,6 +61,41 @@ func refused(t *testing.T, name string) {
 	if _, err := claimWithin(name, 0); !errors.Is(err, ErrAlreadyOpen) {
 		t.Fatalf("claim %s while held: got %v, want ErrAlreadyOpen", name, err)
 	}
+}
+
+// heldLine is what a hold child prints once it holds the lock.
+const heldLine = "one-copy-test-held"
+
+// startHolder starts this test binary as a hold child holding the lock name, and returns
+// once it holds it. The child is killed when the test ends, if it's still running.
+func startHolder(t *testing.T, name string) *exec.Cmd {
+	t.Helper()
+	cmd := exec.Command(os.Args[0])
+	cmd.Env = append(os.Environ(), "ONE_COPY_TEST_CHILD=hold", "ONE_COPY_TEST_NAME="+name)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start the holder: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_ = stdin.Close()
+		_ = cmd.Wait()
+	})
+	lines := bufio.NewScanner(stdout)
+	for lines.Scan() {
+		if strings.Contains(lines.Text(), heldLine) {
+			return cmd
+		}
+	}
+	t.Fatal("the holder ended without taking the lock")
+	return nil
 }
 
 // child runs this test binary as the child TestMain describes and returns its exit code
@@ -90,13 +135,14 @@ func TestTheScopeGivesASeparateLock(t *testing.T) {
 	scoped.Release()
 }
 
-func TestAClaimWhileTheHolderEndsTakesTheLock(t *testing.T) {
+// tmux respawn-pane -k's update: the holder is terminated and the new copy claims at
+// once, while the old one's lock may still be held.
+func TestAClaimWhileTheHolderIsTerminatedTakesTheLock(t *testing.T) {
 	name := unique(t)
-	lock := mustClaim(t, name)
-	go func() {
-		time.Sleep(200 * time.Millisecond)
-		lock.Release()
-	}()
+	holder := startHolder(t, name)
+	if err := holder.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
 	taken, err := claimWithin(name, retry)
 	if err != nil {
 		t.Fatalf("claim while the holder ends: %v", err)

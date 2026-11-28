@@ -10,6 +10,10 @@ pub fn take(_full: &str) -> std::io::Result<Option<Held>> {
     )))
 }
 
+pub fn holder_running(_full: &str) -> bool {
+    false
+}
+
 pub fn focus(_full: &str) -> bool {
     false
 }

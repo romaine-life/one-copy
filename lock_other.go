@@ -12,3 +12,5 @@ import (
 func take(string) (held, error) {
 	return nil, errors.New("one-copy has no lock on " + runtime.GOOS)
 }
+
+func holderRunning(string) bool { return false }

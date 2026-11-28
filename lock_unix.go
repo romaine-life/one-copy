@@ -41,6 +41,10 @@ func take(full string) (held, error) {
 	return file(fd), nil
 }
 
+// holderRunning is false: the flock records no holder to look up, so a claim that finds
+// the lock held tries again for the whole retry.
+func holderRunning(string) bool { return false }
+
 // lockDir is one-copy in $XDG_RUNTIME_DIR, the user's own folder that ends with the
 // sign-in, else in the user's cache folder.
 func lockDir() (string, error) {

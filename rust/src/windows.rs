@@ -19,8 +19,9 @@ use windows_sys::Win32::System::Threading::{
     WaitForSingleObject,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GW_OWNER, GetWindow, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
-    SW_RESTORE, SetForegroundWindow, ShowWindow,
+    EnumWindows, GW_OWNER, GWL_EXSTYLE, GetWindow, GetWindowLongPtrW, GetWindowThreadProcessId,
+    IsIconic, IsWindowVisible, SW_RESTORE, SetForegroundWindow, ShowWindow, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW,
 };
 use windows_sys::core::BOOL;
 
@@ -217,8 +218,8 @@ pub fn focus(full: &str) -> bool {
     }
 }
 
-/// The first visible, unowned top-level window of process `pid`: an app's main window,
-/// not a tool window or dialog it owns.
+/// The first visible, unowned, activatable top-level window of process `pid`: an app's
+/// main window, not a dialog it owns, a tool window or a no-activate helper window.
 fn window_of(pid: u32) -> Option<HWND> {
     struct Search {
         pid: u32,
@@ -232,9 +233,15 @@ fn window_of(pid: u32) -> Option<HWND> {
             let search = &mut *(search as *mut Search);
             let mut owner = 0u32;
             GetWindowThreadProcessId(window, &mut owner);
+            // A tool or no-activate window is never the app's main window: winit, under
+            // Bevy, keeps a visible 12x12 `Winit Thread Event Target` popup with both,
+            // which comes first in the z-order once the main window is minimized (FP-17,
+            // String Lab on treadmill).
+            let ex_style = GetWindowLongPtrW(window, GWL_EXSTYLE) as u32;
             if owner == search.pid
                 && IsWindowVisible(window) != 0
                 && GetWindow(window, GW_OWNER).is_null()
+                && ex_style & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) == 0
             {
                 search.found = window;
                 return 0;

@@ -29,8 +29,8 @@ require github.com/romaine-life/one-copy v0.1.1
 import onecopy "github.com/romaine-life/one-copy"
 
 func openUI() {
-	onecopy.ClaimOrExit("guitar-tabs") // "guitar-tabs is already open" on stderr, exit 1
-	...
+    onecopy.ClaimOrExit("guitar-tabs") // "guitar-tabs is already open" on stderr, exit 1
+    ...
 }
 ```
 

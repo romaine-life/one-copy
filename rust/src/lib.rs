@@ -1,5 +1,5 @@
 //! Keeps each interactive home app to one copy (FP-17, AHT-218), as the Go package
-//! `github.com/romaine-life/one-copy` does.
+//! `forgejo.romaine.life/ordos/one-copy` does.
 //!
 //! An app calls [`claim_or_exit`] (a terminal app) or [`claim_or_focus`] (a desktop app)
 //! at the start of its interactive run, never at the top of `main`: its subcommands, a

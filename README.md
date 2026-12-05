@@ -1,5 +1,9 @@
 # one-copy
 
+> A library of [ordos](https://forgejo.romaine.life/ordos/ordos): ordos is its first consumer,
+> and what ordos needs decides a change here. Repositories outside ordos use it too, from
+> `forgejo.romaine.life/ordos/one-copy`; what they need comes second.
+
 One copy of each interactive home app, and the library every app holds it with
 ([FP-17](https://openproject.home.romaine.life/wp/FP-17),
 [AHT-218](https://openproject.home.romaine.life/wp/AHT-218)). Nelson decided every
@@ -9,7 +13,7 @@ session) refuses to start. A terminal app prints `<app> is already open` and exi
 desktop app (String Lab) brings the running copy's window forward instead.
 
 A Go module and a Rust crate with the same behavior, taken as
-[logline](https://forgejo.romaine.life/romaine-life/logline) is. mGBA, in C, keeps its own
+[logline](https://forgejo.romaine.life/ordos/logline) is. mGBA, in C, keeps its own
 code for the same lock.
 
 ## Using it
@@ -19,14 +23,14 @@ subcommand, a `--list`, a `version`, a `--demo` or an engine the app starts must
 while the app is open (guitar-tabs' `import`, shows-remote's `status`, fisch-coach's
 `engine`). The lock is held until the process ends.
 
-**Go** (`github.com/romaine-life/one-copy`, package `onecopy`):
+**Go** (`forgejo.romaine.life/ordos/one-copy`, package `onecopy`):
 
 ```text
-require github.com/romaine-life/one-copy v0.1.1
+require forgejo.romaine.life/ordos/one-copy v0.1.1
 ```
 
 ```go
-import onecopy "github.com/romaine-life/one-copy"
+import onecopy "forgejo.romaine.life/ordos/one-copy"
 
 func openUI() {
     onecopy.ClaimOrExit("guitar-tabs") // "guitar-tabs is already open" on stderr, exit 1
@@ -37,7 +41,7 @@ func openUI() {
 **Rust** (`one-copy`, by git tag):
 
 ```toml
-one-copy = { git = "https://forgejo.romaine.life/romaine-life/one-copy", tag = "v0.1.1" }
+one-copy = { git = "https://forgejo.romaine.life/ordos/one-copy", tag = "v0.1.1" }
 ```
 
 ```rust

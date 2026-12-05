@@ -1,4 +1,4 @@
-module github.com/romaine-life/one-copy
+module forgejo.romaine.life/ordos/one-copy
 
 go 1.26.1
 

@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 description = "One copy of each interactive home app: the per-user single-copy lock, as the Go package holds it"
 license = "MIT"
-repository = "https://forgejo.romaine.life/ordos/one-copy"
+repository = "https://forgejo.romaine.life/ix/one-copy"
 publish = false
 
 [target.'cfg(windows)'.dependencies]

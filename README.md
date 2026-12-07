@@ -1,8 +1,8 @@
 # one-copy
 
-> A library of [ordos](https://forgejo.romaine.life/ordos/ordos): ordos is its first consumer,
+> A library of [ordos](https://forgejo.romaine.life/ix/ix): ordos is its first consumer,
 > and what ordos needs decides a change here. Repositories outside ordos use it too, from
-> `forgejo.romaine.life/ordos/one-copy`; what they need comes second.
+> `forgejo.romaine.life/ix/one-copy`; what they need comes second.
 
 One copy of each interactive home app, and the library every app holds it with
 ([FP-17](https://openproject.home.romaine.life/wp/FP-17),
@@ -12,7 +12,7 @@ second copy opened some other way (typed in a shell, started by a script or a Cl
 session) refuses to start. A terminal app prints `<app> is already open` and exits; a
 desktop app (String Lab) brings the running copy's window forward instead.
 
-A Rust crate, taken as [logline](https://forgejo.romaine.life/ordos/logline) is. The Go
+A Rust crate, taken as [logline](https://forgejo.romaine.life/ix/logline) is. The Go
 module beside it went with [ORD-50](https://openproject.home.romaine.life/wp/ORD-50), once no
 Go program imported it; v0.1.3 is the last tag with it. mGBA, in C, keeps its own code for
 the same lock.
@@ -25,7 +25,7 @@ while the app is open (guitar-tabs' `import`, shows-remote's `status`, fisch-coa
 `engine`). The lock is held until the process ends.
 
 ```toml
-one-copy = { git = "https://forgejo.romaine.life/ordos/one-copy", tag = "<this repo's newest tag>" }
+one-copy = { git = "https://forgejo.romaine.life/ix/one-copy", tag = "<this repo's newest tag>" }
 ```
 
 ```rust

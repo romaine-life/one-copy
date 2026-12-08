@@ -12,10 +12,9 @@ second copy opened some other way (typed in a shell, started by a script or a Cl
 session) refuses to start. A terminal app prints `<app> is already open` and exits; a
 desktop app (String Lab) brings the running copy's window forward instead.
 
-A Rust crate, taken as [logline](https://forgejo.romaine.life/ix/logline) is. The Go
-module beside it went with [ORD-50](https://openproject.home.romaine.life/wp/ORD-50), once no
-Go program imported it; v0.1.3 is the last tag with it. mGBA, in C, keeps its own code for
-the same lock.
+A component of the [ix](https://forgejo.romaine.life/ix/ix) world, in C (ORD-129, ORD-150; the
+Rust it was ported from is in this repository's history up to `ae6f69d`, and the Go module before
+it at v0.1.3). mGBA, in C, keeps its own code for the same lock.
 
 ## Using it
 
@@ -24,34 +23,51 @@ subcommand, a `--list`, a `version`, a `--demo` or an engine the app starts must
 while the app is open (guitar-tabs' `import`, shows-remote's `status`, fisch-coach's
 `engine`). The lock is held until the process ends.
 
-```toml
-one-copy = { git = "https://forgejo.romaine.life/ix/one-copy", tag = "<this repo's newest tag>" }
-```
+```c
+#include "one_copy.h"
 
-```rust
 // A terminal app: "tuner is already open" on stderr, exit 1.
-one_copy::claim_or_exit("tuner");
+one_copy_claim_or_exit(STR("tuner"));
 
-// A desktop app: brings the running copy's window forward and exits 0. An error is a
-// lock that couldn't be checked; the app runs on and logs it.
-if let Err(error) = one_copy::claim_or_focus("string-lab") {
-    log.warn("one-copy check failed", &[("error", &error)]);
+// A desktop app: brings the running copy's window forward and exits 0. A failure is a lock
+// that couldn't be checked; the app runs on and logs it.
+struct error err;
+if (one_copy_claim_or_focus(STR("string-lab"), &err) != status_ok) {
+    /* log "one-copy check failed" with error_text(&err) */
 }
 ```
 
-| Function | Does |
+| Call | Does |
 | --- | --- |
-| `claim_or_exit(name: &str)` | Holds the lock for the process's life, or prints `<name> is already open` to stderr and exits 1 |
-| `claim_or_focus(name: &str) -> Result<(), Error>` | Holds the lock for the process's life, or brings the running copy's window forward and exits 0 |
-| `claim(name: &str) -> Result<Lock, Error>` | The lock as a value: `Error::AlreadyOpen` when another copy holds it ([when it answers](#the-lock)) |
-| `drop(lock)` | Lets it go before the process ends |
-| `focus_running(name: &str) -> bool` | Brings the holder's window forward; `false` when it found none |
+| `one_copy_claim_or_exit(str name)` | Holds the lock for the process's life, or prints `<name> is already open` to stderr and exits 1 |
+| `one_copy_claim_or_focus(str name, struct error *err)` | Holds the lock for the process's life, or brings the running copy's window forward and exits 0 |
+| `one_copy_claim(str name, struct one_copy_lock *lock, enum one_copy_why *why, struct error *err)` | The lock as a value: `status_failed` with `one_copy_already_open` when another copy holds it ([when it answers](#the-lock)), `one_copy_bad_name` or `one_copy_os` otherwise |
+| `one_copy_drop(struct one_copy_lock *lock)` | Lets it go before the process ends |
+| `one_copy_focus_running(str name)` | Brings the holder's window forward; `false` when it found none |
 
 A name is letters, digits, `.`, `_` and `-`: the app's own name, as the at menu knows it.
-When the lock can't be checked at all (the OS refused to make it), `claim_or_exit`
+When the lock can't be checked at all (the OS refused to make it), `one_copy_claim_or_exit`
 prints `<name>: couldn't check for another open copy (<error>); starting
 anyway` and the app runs, as at-terminal's lock does: a lock that fails never keeps him
-out of his app.
+out of his app. `err`'s text is the Rust's `Error` as it displayed: `already open`, what is
+wrong with the name, or `lock <full name>: <the OS's words> (os error <n>)`.
+
+## What a later port relies on
+
+- **Its prefix is `one_copy_`** (`ONE_COPY_` for macros), in the `prefix` file the house checker
+  reads. It takes names as base's `str` and reports through base's `struct error`
+  (`--with base=<ix/base checkout>`).
+- **Nothing is left allocated:** a held lock is the OS's handles (`struct one_copy_lock`), so an
+  app that claims and runs on passes the allocator's leak check at exit (kb
+  c-world-verification). The calls grab the full lock name from base's heap and drop it before
+  they return, before `exit` too.
+- **Its OS calls are in one file, `src/os.c`,** marked `// house: os` (Nelson, 2026-12-08: an
+  exception to kb c-world-platforms, as the Rust called the OS itself). `src/one_copy_os.h`
+  declares them; every file of `src/` includes it first, as it defines `_DEFAULT_SOURCE` for
+  POSIX's names under `-std=c23` in the component's one unit.
+- **stderr is written as bytes** (`WriteFile`, `write`), so the line ends in `
+` on Windows too,
+  as the Rust's `eprintln!` wrote it.
 
 ## The lock
 
@@ -98,19 +114,21 @@ to give the foreground away. On macOS and Linux there is no window to find:
 
 | Path | Holds |
 | --- | --- |
-| `rust/` | The Rust crate (a workspace member of the root `Cargo.toml`) |
-| `rust/src/windows.rs`, `rust/src/unix.rs`, `rust/src/other.rs` | The lock per platform (`other` is any platform no home app runs on, where a claim reports it has no lock and the app starts); on Windows also the recorded process id, the check that its holder is running, and the window search |
-| `rust/src/tests.rs` | The tests; its `child` test is also the child process they start |
+| `include/one_copy.h` | The calls |
+| `src/one_copy.c` | The checked name, the scope and the retry |
+| `src/os.c` | The lock per platform (`// house: os`): on Windows also the recorded process id, the check that its holder is running, and the window search; on macOS and Linux the flock. A platform no home app runs on isn't built |
+| `src/one_copy_os.h` | What `os.c` gives `one_copy.c`, and what the tests reach below the public calls |
+| `test/one_copy_test.c` | The tests (`// house: os`, as they start and end child processes); the test program is also the child process they start, by `ONE_COPY_TEST_CHILD` |
 
 ## Testing
 
-```sh
-cargo test && cargo clippy --all-targets -- -D warnings
-```
+With Ammon and its pinned toolchain (romaine-life/ammon), beside a checkout of ix/base:
+
+    ammon . --name one-copy --with base=<ix/base checkout>
 
 The tests claim a name twice and see the second refused, release it and see
 it taken, see `ONE_COPY_SCOPE` give a separate lock, and run child processes: to see
-`claim_or_exit` print its line and exit 1, to see a lock freed when its
+`one_copy_claim_or_exit` print its line and exit 1, to see a lock freed when its
 holder exits without letting it go, and to see a claim made the moment its holder is
 terminated take the lock, as tmux's respawn does. On Windows they also read back the
 holder's recorded process id, see a running child holder answered in under 1.5 seconds
@@ -123,8 +141,7 @@ the first desktop app that takes it.
 
 ## How it ships
 
-pipeline-templates' `rust` and `release` suites, topic `release-module`, with tests on Linux
-and Windows: every pull request runs the tests and lints, and a merge that changes the code
-takes the next tag (`v0.1.N`) and publishes it with its source. Users move their git tag;
-Cargo fetches from Forgejo, where the repository is public, so a build reads it with no
-credentials.
+As a component of the world: every pull request runs the C suite (pipeline-templates
+`suites/c`, topic `ci-c`): the build and tests under ASan and UBSan on Windows and Linux,
+LeakSanitizer and ThreadSanitizer on Linux, clang-tidy and the house checker. It ships inside
+ix.exe once the world is born (kb c-world-birth-playbook), not as a release of its own.

@@ -26,24 +26,33 @@ while the app is open (guitar-tabs' `import`, shows-remote's `status`, fisch-coa
 ```c
 #include "one_copy.h"
 
+// The place is handed down by the world: the scope (empty, or a throwaway test world's) and the
+// folder lock files go in on macOS and Linux. one-copy reads no environment.
+struct one_copy_place place = {.scope = scope, .folder = lock_folder};
+
 // A terminal app: "tuner is already open" on stderr, exit 1.
-one_copy_claim_or_exit(STR("tuner"));
+one_copy_claim_or_exit(STR("tuner"), place);
 
 // A desktop app: brings the running copy's window forward and exits 0. A failure is a lock
 // that couldn't be checked; the app runs on and logs it.
 struct error err;
-if (one_copy_claim_or_focus(STR("string-lab"), &err) != status_ok) {
+if (one_copy_claim_or_focus(STR("string-lab"), place, &err) != status_ok) {
     /* log "one-copy check failed" with error_text(&err) */
 }
 ```
 
 | Call | Does |
 | --- | --- |
-| `one_copy_claim_or_exit(str name)` | Holds the lock for the process's life, or prints `<name> is already open` to stderr and exits 1 |
-| `one_copy_claim_or_focus(str name, struct error *err)` | Holds the lock for the process's life, or brings the running copy's window forward and exits 0 |
-| `one_copy_claim(str name, struct one_copy_lock *lock, enum one_copy_why *why, struct error *err)` | The lock as a value: `status_failed` with `one_copy_already_open` when another copy holds it ([when it answers](#the-lock)), `one_copy_bad_name` or `one_copy_os` otherwise |
+| `one_copy_claim_or_exit(str name, struct one_copy_place place)` | Holds the lock for the process's life, or prints `<name> is already open` to stderr and exits 1 |
+| `one_copy_claim_or_focus(str name, struct one_copy_place place, struct error *err)` | Holds the lock for the process's life, or brings the running copy's window forward and exits 0 |
+| `one_copy_claim(str name, struct one_copy_place place, struct one_copy_lock *lock, enum one_copy_why *why, struct error *err)` | The lock as a value: `status_failed` with `one_copy_already_open` when another copy holds it ([when it answers](#the-lock)), `one_copy_bad_name` or `one_copy_os` otherwise |
 | `one_copy_drop(struct one_copy_lock *lock)` | Lets it go before the process ends |
-| `one_copy_focus_running(str name)` | Brings the holder's window forward; `false` when it found none |
+| `one_copy_focus_running(str name, struct one_copy_place place)` | Brings the holder's window forward; `false` when it found none |
+
+`struct one_copy_place` is `{str scope; str folder;}`: the scope appended to every lock name
+when it isn't empty, and the folder lock files go in on macOS and Linux (made when it isn't
+there; unused on Windows). Both come from the caller (kb c-world-strangers-enforced: a library
+below ix/platform reads no environment).
 
 A name is letters, digits, `.`, `_` and `-`: the app's own name, as the at menu knows it.
 When the lock can't be checked at all (the OS refused to make it), `one_copy_claim_or_exit`
@@ -63,10 +72,9 @@ wrong with the name, or `lock <full name>: <the OS's words> (os error <n>)`.
   they return, before `exit` too.
 - **Its OS calls are in one file, `src/os.c`,** marked `// house: os` (Nelson, 2026-12-08: an
   exception to kb c-world-platforms, as the Rust called the OS itself). `src/one_copy_os.h`
-  declares them; every file of `src/` includes it first, as it defines `_DEFAULT_SOURCE` for
-  POSIX's names under `-std=c23` in the component's one unit.
-- **stderr is written as bytes** (`WriteFile`, `write`), so the line ends in `
-` on Windows too,
+  declares them; every file of `src/` includes it first, as it defines `_POSIX_C_SOURCE` (POSIX 2008,
+  which declares `flock`) for POSIX's names under `-std=c23` in the component's one unit.
+- **stderr is written as bytes** (`WriteFile`, `write`), so the line ends in `\n` on Windows too,
   as the Rust's `eprintln!` wrote it.
 
 ## The lock
@@ -77,9 +85,9 @@ wrong with the name, or `lock <full name>: <the OS's words> (os error <n>)`.
   copy that takes it also records its process id in the named shared memory
   `Local\one-copy-<name>-pid` (4 bytes, a native-endian `u32`), as the Go module wrote it,
   so a copy built with either reads the other's.
-- **macOS and Linux:** an `flock` on `one-copy/<name>.lock` in `$XDG_RUNTIME_DIR`, else
-  the user's cache folder (`~/Library/Caches`, `$XDG_CACHE_HOME` or `~/.cache`), opened
-  close-on-exec. The lock goes with the process; the file stays, empty.
+- **macOS and Linux:** an `flock` on `<name>.lock` in the folder the caller hands it
+  (`place.folder`, made 0700 when it isn't there; the Rust looked up `$XDG_RUNTIME_DIR` or the
+  user's cache folder itself), opened close-on-exec. The lock goes with the process; the file stays, empty.
 - **Answering:** on Windows, a claim that finds the lock held reads the holder's recorded
   process id and answers at once (`<name> is already open`, or the window brought forward)
   when that process is running and is the same program: it opens
@@ -87,20 +95,26 @@ wrong with the name, or `lock <full name>: <the OS's words> (os error <n>)`.
   `STILL_ACTIVE`, and its image's file name (`QueryFullProcessImageNameW`, compared without
   its folder or case) is this process's own. A second copy of a running app is told in
   milliseconds.
-- **A copy still ending:** when the holder isn't seen running, the claim tries again for up
-  to 5 seconds before it says another copy is open: the holder has made the mutex but not
-  yet recorded its id, it has ended or is ending, or its id now names some other program (a
-  holder that died and whose id Windows gave to a new process). looper and tuner update
-  themselves with `tmux respawn-pane -k`, which terminates the old copy and starts the new
-  one in the same step (at-tmux `win32/win32-pty.c:416-418`), so the new copy starts while
-  the old one's lock is still going. A terminated process stays unsignaled for a while with
-  the lock still held, but its exit code is set at once, so the exit code is what tells it
-  from a running one. On macOS and Linux the `flock` records no holder, and a claim that
-  finds it held always tries again for the 5 seconds.
-- **Test runs:** `ONE_COPY_SCOPE`, when set, is appended to the name
+- **A copy still ending:** when the holder isn't seen running, the claim waits on the recorded
+  holder's process to end, for up to 5 seconds, and then tries once more: an event wait on
+  the process handle (`WaitForSingleObject`), not a poll. looper and tuner update themselves
+  with `tmux respawn-pane -k`, which terminates the old copy and starts the new one in the same
+  step (at-tmux `win32/win32-pty.c:416-418`), so the new copy starts while the old one's lock is
+  still going. A terminated process stays unsignaled for a while with the lock still held, but
+  its exit code is set at once, so the exit code is what tells it from a running one. Where
+  this differs from the Rust, which tried again every 100 ms for 5 seconds (ORD-150):
+  - a holder that has made the mutex but not yet recorded its id, or whose recorded id no
+    process it can open has, is answered `already open` at once: there is nothing to wait on;
+  - a holder whose id now names some other program (one that died, and whose id Windows gave
+    to a new process) is waited on for the whole 5 seconds, since that program doesn't end,
+    and then tried once more;
+  - on macOS and Linux the `flock` records no holder and has no timed wait, so a claim that
+    finds it held answers at once.
+- **Test runs:** the caller's `place.scope`, when not empty, is appended to the name
   (`one-copy-tuner-<scope>`), so a copy started on a throwaway tmux server runs beside his
   instead of being refused, as `FZT_FILES_DATA` moves fzt-files' data. It takes the same
-  characters as a name.
+  characters as a name. Where the scope comes from (the Rust read `ONE_COPY_SCOPE`) is the
+  world's to say: one-copy reads no environment.
 
 ## Desktop apps
 
@@ -115,10 +129,10 @@ to give the foreground away. On macOS and Linux there is no window to find:
 | Path | Holds |
 | --- | --- |
 | `include/one_copy.h` | The calls |
-| `src/one_copy.c` | The checked name, the scope and the retry |
+| `src/one_copy.c` | The checked name, the scope and the wait |
 | `src/os.c` | The lock per platform (`// house: os`): on Windows also the recorded process id, the check that its holder is running, and the window search; on macOS and Linux the flock. A platform no home app runs on isn't built |
 | `src/one_copy_os.h` | What `os.c` gives `one_copy.c`, and what the tests reach below the public calls |
-| `test/one_copy_test.c` | The tests (`// house: os`, as they start and end child processes); the test program is also the child process they start, by `ONE_COPY_TEST_CHILD` |
+| `test/one_copy_test.c` | The tests, on Ammon's harness (`<ammon_test.h>`): copies of the program are its `CHILD`ren, run by `RUN_CHILD` (`// house: os`, as it reads the working folder on Windows) |
 
 ## Testing
 
@@ -126,22 +140,17 @@ With Ammon and its pinned toolchain (romaine-life/ammon), beside a checkout of i
 
     ammon . --name one-copy --with base=<ix/base checkout>
 
-The tests claim a name twice and see the second refused, release it and see
-it taken, see `ONE_COPY_SCOPE` give a separate lock, and run child processes: to see
-`one_copy_claim_or_exit` print its line and exit 1, to see a lock freed when its
-holder exits without letting it go, and to see a claim made the moment its holder is
-terminated take the lock, as tmux's respawn does. On Windows they also read back the
-holder's recorded process id, see a running child holder answered in under 1.5 seconds
-(it takes milliseconds; the retry would take 5), and see a holder not seen running waited
-for and its lock taken once it goes: one with no id recorded, one whose recorded process
-has ended, and one whose id names another program. Every name is unique to the test run,
-so a run beside his open apps never touches their locks, and on macOS and Linux no lock
-file outlives the run. Nothing opens a window: bringing one forward is checked by hand in
-the first desktop app that takes it.
-
-## How it ships
-
-As a component of the world: every pull request runs the C suite (pipeline-templates
-`suites/c`, topic `ci-c`): the build and tests under ASan and UBSan on Windows and Linux,
-LeakSanitizer and ThreadSanitizer on Linux, clang-tidy and the house checker. It ships inside
-ix.exe once the world is born (kb c-world-birth-playbook), not as a release of its own.
+The tests claim a name twice and see the second refused, release it and see it taken, see a
+scope give a separate lock, and run copies of the test program (the harness's `CHILD` and
+`RUN_CHILD`): to see `one_copy_claim_or_exit` print its line and exit 1 while the test holds the
+lock and exit 0 once it doesn't, to see a scoped copy run beside an unscoped holder, and to see a
+lock freed when its holder exits without letting it go, or dies holding it, as tmux's respawn
+ends a copy. On Windows they also read back the holder's recorded process id, see a running
+holder answered in under 1.5 seconds (it takes milliseconds; the wait would take 5), and see a
+holder with nothing to wait on (no id recorded, or an id no process has) answered at once and
+its lock taken once it goes. The wait on an ending holder's process isn't tested: it needs a
+copy running beside the test, and `RUN_CHILD` waits for its copy to end. Each name carries a
+hash of the working folder, the same in the test and its copies, so a run beside his open apps
+or another checkout's run never touches their locks; on macOS and Linux the lock files go in
+`one-copy-test-locks` under the working folder, removed at the end of each test. Nothing opens
+a window: bringing one forward is checked by hand in the first desktop app that takes it.

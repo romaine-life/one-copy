@@ -5,8 +5,8 @@
 #ifndef ONE_COPY_OS_H
 #define ONE_COPY_OS_H
 
-#if !defined(_WIN32) && !defined(_DEFAULT_SOURCE)
-#define _DEFAULT_SOURCE 1 // POSIX 2008 and flock, under -std=c23
+#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L // NOLINT(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp): POSIX 2008, under -std=c23 (glibc's sys/file.h declares flock without more)
 #endif
 
 #include <stddef.h>
@@ -14,18 +14,24 @@
 
 #include "one_copy.h"
 
-// How long a claim keeps trying a lock whose holder isn't seen running, and how often, in ms.
+// How long a claim waits for a lock whose holder isn't seen running, in ms.
 enum : uint32_t {
     ONE_COPY_RETRY_MS = 5000,
-    ONE_COPY_POLL_MS = 50,
 };
 
 // ---- os.c: the OS ----
 
-// Makes or opens the lock called full (a checked name, zero-terminated): status_ok with *taken
-// true and lock held, or *taken false when another process holds it (lock untouched);
-// status_failed with err ("lock <full>: <the OS's words>") when the OS refused.
-STATUS enum status one_copy_os_take(const char *full, struct one_copy_lock *lock, bool *taken, struct error *err);
+// Makes or opens the lock called full (a checked name, zero-terminated), its file in folder on
+// macOS and Linux: status_ok with *taken true and lock held, or *taken false when another process
+// holds it (lock untouched); status_failed with err ("lock <full>: <the OS's words>") when the OS
+// refused.
+STATUS enum status one_copy_os_take(const char *full, str folder, struct one_copy_lock *lock, bool *taken,
+                                    struct error *err);
+// For a lock held by a holder not seen running: on Windows, waits up to ms for the recorded
+// holder's process to end (an event, not a poll), then takes once more; on macOS and Linux, where
+// the flock records no holder to wait on, *taken false at once.
+STATUS enum status one_copy_os_wait(const char *full, str folder, uint32_t ms, struct one_copy_lock *lock, bool *taken,
+                                    struct error *err);
 // Lets the lock go.
 void one_copy_os_release(struct one_copy_lock *lock);
 // Whether the lock's holder is a copy that is running: on Windows, its recorded process is
@@ -39,14 +45,13 @@ bool one_copy_os_holder_pid(const char *full, uint32_t *pid);
 // A test's holder (Windows): the mutex, with pid recorded beside it when has_pid, as a holder
 // that is starting (no id yet) or that died with its id since given to another process.
 void one_copy_os_hold_as(const char *full, bool has_pid, uint32_t pid, struct one_copy_lock *lock);
-// The lock file for full (macOS, Linux), for a test to remove; into path (zero-terminated), false
-// when there is no folder for it.
-bool one_copy_os_lock_path(const char *full, char *path, size_t size);
+// The lock file for full in folder (macOS, Linux), for a test to remove; into path
+// (zero-terminated), false on Windows.
+bool one_copy_os_lock_path(const char *full, str folder, char *path, size_t size);
 // This process's id.
 uint32_t one_copy_os_pid(void);
 // A clock that only moves forward, in ms.
 uint64_t one_copy_os_now_ms(void);
-void one_copy_os_sleep_ms(uint32_t ms);
 // Writes bytes to stderr as they are (no newline translation, as the Rust's eprintln).
 void one_copy_os_stderr(const char *bytes, size_t len);
 
@@ -56,13 +61,14 @@ void one_copy_os_stderr(const char *bytes, size_t len);
 // name, into full (zero-terminated; size at least name.len + scope.len + 2). status_failed is a
 // bad name, and err says which.
 STATUS enum status one_copy_lock_name(str name, str scope, char *full, size_t size, struct error *err);
-// Tries the lock called full until it is taken, its holder is seen running, or wait_ms passes.
-STATUS enum status one_copy_take_within(const char *full, uint32_t wait_ms, struct one_copy_lock *lock,
+// Takes the lock called full, in folder; when another holds it and isn't seen running, waits up
+// to wait_ms for it to go (one_copy_os_wait).
+STATUS enum status one_copy_take_within(const char *full, str folder, uint32_t wait_ms, struct one_copy_lock *lock,
                                         enum one_copy_why *why, struct error *err);
-// one_copy_claim with its retry as given.
-STATUS enum status one_copy_claim_within(str name, uint32_t wait_ms, struct one_copy_lock *lock, enum one_copy_why *why,
-                                         struct error *err);
-// one_copy_claim_or_exit with its retry as given.
-void one_copy_claim_or_exit_within(str name, uint32_t wait_ms);
+// one_copy_claim with its wait as given.
+STATUS enum status one_copy_claim_within(str name, struct one_copy_place place, uint32_t wait_ms,
+                                         struct one_copy_lock *lock, enum one_copy_why *why, struct error *err);
+// one_copy_claim_or_exit with its wait as given.
+void one_copy_claim_or_exit_within(str name, struct one_copy_place place, uint32_t wait_ms);
 
 #endif

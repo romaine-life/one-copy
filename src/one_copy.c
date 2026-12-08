@@ -1,4 +1,4 @@
-// The claim: a checked name, the scope, and the retry around the OS's lock (os.c).
+// The claim: a checked name, the scope, and the wait around the OS's lock (os.c).
 #include "one_copy_os.h"
 
 #include <stdlib.h>
@@ -73,7 +73,7 @@ STATUS enum status one_copy_lock_name(str name, str scope, char *full, size_t si
         return status_failed;
     }
     if (scope.len > 0 && !one_copy_valid(scope)) {
-        one_copy_name_error(err, STR(ONE_COPY_SCOPE_VARIABLE "="), scope, STR(" isn't usable: use letters, digits, '.', '_' and '-'"));
+        one_copy_name_error(err, STR("scope "), scope, STR(" isn't usable: use letters, digits, '.', '_' and '-'"));
         return status_failed;
     }
     if (name.len + scope.len + 2 > size) {
@@ -90,35 +90,32 @@ STATUS enum status one_copy_lock_name(str name, str scope, char *full, size_t si
     return status_ok;
 }
 
-STATUS enum status one_copy_take_within(const char *full, uint32_t wait_ms, struct one_copy_lock *lock,
+STATUS enum status one_copy_take_within(const char *full, str folder, uint32_t wait_ms, struct one_copy_lock *lock,
                                         enum one_copy_why *why, struct error *err) {
-    uint64_t deadline = one_copy_os_now_ms() + wait_ms;
-    for (;;) {
-        bool taken = false;
-        if (one_copy_os_take(full, lock, &taken, err) != status_ok) {
-            *why = one_copy_os;
-            return status_failed;
-        }
-        if (taken) {
-            return status_ok;
-        }
-        if (one_copy_os_holder_running(full) || one_copy_os_now_ms() >= deadline) {
-            *why = one_copy_already_open;
-            error_set(err, "already open");
-            return status_failed;
-        }
-        one_copy_os_sleep_ms(ONE_COPY_POLL_MS);
+    bool taken = false;
+    if (one_copy_os_take(full, folder, lock, &taken, err) != status_ok) {
+        *why = one_copy_os;
+        return status_failed;
     }
+    if (!taken && wait_ms > 0 && !one_copy_os_holder_running(full) &&
+        one_copy_os_wait(full, folder, wait_ms, lock, &taken, err) != status_ok) {
+        *why = one_copy_os;
+        return status_failed;
+    }
+    if (taken) {
+        return status_ok;
+    }
+    *why = one_copy_already_open;
+    error_set(err, "already open");
+    return status_failed;
 }
 
-// The full lock name of name, with ONE_COPY_SCOPE's value when it is set and not empty, grabbed
-// from the heap; *size is what to drop.
-STATUS static enum status one_copy_full_name(str name, char **full, size_t *size, struct error *err) {
-    const char *scope = getenv(ONE_COPY_SCOPE_VARIABLE);
-    str s = scope == nullptr ? (str){} : str_from(scope);
-    *size = name.len + s.len + 2;
+// The full lock name of name, with the scope appended when it isn't empty, grabbed from the heap;
+// *size is what to drop.
+STATUS static enum status one_copy_full_name(str name, str scope, char **full, size_t *size, struct error *err) {
+    *size = name.len + scope.len + 2;
     *full = ALLOC(alloc_heap(), char, *size);
-    if (one_copy_lock_name(name, s, *full, *size, err) != status_ok) {
+    if (one_copy_lock_name(name, scope, *full, *size, err) != status_ok) {
         ALLOC_DROP(alloc_heap(), *full, *size);
         *full = nullptr;
         return status_failed;
@@ -126,32 +123,33 @@ STATUS static enum status one_copy_full_name(str name, char **full, size_t *size
     return status_ok;
 }
 
-STATUS enum status one_copy_claim_within(str name, uint32_t wait_ms, struct one_copy_lock *lock, enum one_copy_why *why,
-                                         struct error *err) {
+STATUS enum status one_copy_claim_within(str name, struct one_copy_place place, uint32_t wait_ms,
+                                         struct one_copy_lock *lock, enum one_copy_why *why, struct error *err) {
     char *full;
     size_t size;
-    if (one_copy_full_name(name, &full, &size, err) != status_ok) {
+    if (one_copy_full_name(name, place.scope, &full, &size, err) != status_ok) {
         *why = one_copy_bad_name;
         return status_failed;
     }
-    enum status got = one_copy_take_within(full, wait_ms, lock, why, err);
+    enum status got = one_copy_take_within(full, place.folder, wait_ms, lock, why, err);
     ALLOC_DROP(alloc_heap(), full, size);
     return got;
 }
 
-STATUS enum status one_copy_claim(str name, struct one_copy_lock *lock, enum one_copy_why *why, struct error *err) {
-    return one_copy_claim_within(name, ONE_COPY_RETRY_MS, lock, why, err);
+STATUS enum status one_copy_claim(str name, struct one_copy_place place, struct one_copy_lock *lock,
+                                  enum one_copy_why *why, struct error *err) {
+    return one_copy_claim_within(name, place, ONE_COPY_RETRY_MS, lock, why, err);
 }
 
 void one_copy_drop(struct one_copy_lock *lock) {
     one_copy_os_release(lock);
 }
 
-void one_copy_claim_or_exit_within(str name, uint32_t wait_ms) {
+void one_copy_claim_or_exit_within(str name, struct one_copy_place place, uint32_t wait_ms) {
     struct one_copy_lock lock;
     enum one_copy_why why;
     struct error err;
-    if (one_copy_claim_within(name, wait_ms, &lock, &why, &err) == status_ok) {
+    if (one_copy_claim_within(name, place, wait_ms, &lock, &why, &err) == status_ok) {
         return; // held for the process's life
     }
     one_copy_os_stderr(name.ptr, name.len);
@@ -168,15 +166,15 @@ void one_copy_claim_or_exit_within(str name, uint32_t wait_ms) {
     one_copy_os_stderr(anyway, sizeof anyway - 1);
 }
 
-void one_copy_claim_or_exit(str name) {
-    one_copy_claim_or_exit_within(name, ONE_COPY_RETRY_MS);
+void one_copy_claim_or_exit(str name, struct one_copy_place place) {
+    one_copy_claim_or_exit_within(name, place, ONE_COPY_RETRY_MS);
 }
 
-bool one_copy_focus_running(str name) {
+bool one_copy_focus_running(str name, struct one_copy_place place) {
     char *full;
     size_t size;
     struct error err;
-    if (one_copy_full_name(name, &full, &size, &err) != status_ok) {
+    if (one_copy_full_name(name, place.scope, &full, &size, &err) != status_ok) {
         return false;
     }
     bool focused = one_copy_os_focus(full);
@@ -184,14 +182,14 @@ bool one_copy_focus_running(str name) {
     return focused;
 }
 
-STATUS enum status one_copy_claim_or_focus(str name, struct error *err) {
+STATUS enum status one_copy_claim_or_focus(str name, struct one_copy_place place, struct error *err) {
     struct one_copy_lock lock;
     enum one_copy_why why;
-    if (one_copy_claim(name, &lock, &why, err) == status_ok) {
+    if (one_copy_claim(name, place, &lock, &why, err) == status_ok) {
         return status_ok; // held for the process's life
     }
     if (why == one_copy_already_open) {
-        (void)one_copy_focus_running(name);
+        (void)one_copy_focus_running(name, place);
         exit(0);
     }
     return status_failed;

@@ -20,7 +20,7 @@ static void os_fail(struct error *err, const char *full, const char *words) {
 
 #ifdef _WIN32
 
-#ifndef WIN32_LEAN_AND_MEAN // Ammon passes it on every compile (checker-3, 2026-12-08); the guard goes with the checker's feature-macro rule
+#ifndef WIN32_LEAN_AND_MEAN // Ammon passes it (checker-3); the guard goes with c-checker's feature-macro rule
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <wchar.h>

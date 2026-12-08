@@ -19,9 +19,6 @@
 #include <string.h>
 
 #ifdef _WIN32
-#ifndef WIN32_LEAN_AND_MEAN // Ammon passes it (checker-3); the guard goes with c-checker's feature-macro rule
-#define WIN32_LEAN_AND_MEAN
-#endif
 #include <windows.h>
 #endif
 

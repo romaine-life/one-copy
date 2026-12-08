@@ -102,7 +102,7 @@ wrong with the name, or `lock <full name>: <the OS's words> (os error <n>)`.
   step (at-tmux `win32/win32-pty.c:416-418`), so the new copy starts while the old one's lock is
   still going. A terminated process stays unsignaled for a while with the lock still held, but
   its exit code is set at once, so the exit code is what tells it from a running one. Where
-  this differs from the Rust, which tried again every 100 ms for 5 seconds (ORD-150):
+  this differs from the Rust, which tried again every 50 ms for 5 seconds (ORD-150):
   - a holder that has made the mutex but not yet recorded its id, or whose recorded id no
     process it can open has, is answered `already open` at once: there is nothing to wait on;
   - a holder whose id now names some other program (one that died, and whose id Windows gave

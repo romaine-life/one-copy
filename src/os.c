@@ -337,7 +337,7 @@ STATUS enum status one_copy_os_take(const char *full, str folder, struct one_cop
         return status_failed;
     }
     if (folder.len >= sizeof dir || !os_lock_file(full, folder, path, sizeof path)) {
-        os_fail(err, full, "the lock folder's path is too long");
+        os_fail(err, full, "the lock file's path (the folder, the name and the scope) is too long");
         return status_failed;
     }
     memcpy(dir, folder.ptr, folder.len);
@@ -401,17 +401,6 @@ bool one_copy_os_holder_pid(const char *full, uint32_t *pid) {
     (void)full;
     (void)pid;
     return false;
-}
-
-void one_copy_os_hold_as(const char *full, bool has_pid, uint32_t pid, struct one_copy_lock *lock) {
-    (void)has_pid;
-    (void)pid;
-    bool taken = false;
-    struct error err;
-    if (one_copy_os_take(full, STR("one-copy-test-locks"), lock, &taken, &err) != status_ok || !taken) {
-        fprintf(stderr, "one-copy: hold %s\n", full);
-        abort();
-    }
 }
 
 // There is no window to find.

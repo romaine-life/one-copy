@@ -92,6 +92,8 @@ STATUS enum status one_copy_lock_name(str name, str scope, char *full, size_t si
 
 STATUS enum status one_copy_take_within(const char *full, str folder, uint32_t wait_ms, struct one_copy_lock *lock,
                                         enum one_copy_why *why, struct error *err) {
+    // Empty until taken, so dropping a lock whose claim failed lets nothing go.
+    *lock = (struct one_copy_lock){.fd = -1};
     bool taken = false;
     if (one_copy_os_take(full, folder, lock, &taken, err) != status_ok) {
         *why = one_copy_os;

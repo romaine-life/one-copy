@@ -123,6 +123,9 @@ TEST(a_second_claim_is_refused_until_released) {
     CHECK_EQ(test_take(name, 0, &lock, &why), status_ok);
     CHECK_EQ(test_take(name, 0, &again, &why), status_failed);
     CHECK_EQ(why, one_copy_already_open);
+    // A refused claim holds nothing: dropping it leaves the held lock where it is.
+    one_copy_drop(&again);
+    CHECK_EQ(test_take(name, 0, &again, &why), status_failed);
     one_copy_drop(&lock);
     CHECK_EQ(test_take(name, 0, &lock, &why), status_ok);
     one_copy_drop(&lock);

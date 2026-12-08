@@ -42,9 +42,11 @@ bool one_copy_os_holder_running(const char *full);
 bool one_copy_os_focus(const char *full);
 // The process id the lock's holder recorded; false when none is recorded (always, off Windows).
 bool one_copy_os_holder_pid(const char *full, uint32_t *pid);
-// A test's holder (Windows): the mutex, with pid recorded beside it when has_pid, as a holder
-// that is starting (no id yet) or that died with its id since given to another process.
+#ifdef _WIN32
+// A test's holder: the mutex, with pid recorded beside it when has_pid, as a holder that is
+// starting (no id yet) or that died with its id since given to another process.
 void one_copy_os_hold_as(const char *full, bool has_pid, uint32_t pid, struct one_copy_lock *lock);
+#endif
 // The lock file for full in folder (macOS, Linux), for a test to remove; into path
 // (zero-terminated), false on Windows.
 bool one_copy_os_lock_path(const char *full, str folder, char *path, size_t size);

@@ -51,8 +51,11 @@ enum one_copy_why : uint8_t {
 };
 
 // Takes the per-user lock called name, at place, for this process. status_failed with *why
-// one_copy_already_open when another copy holds it: at once when that copy is seen running, else
-// when it still holds it after 5 seconds. err's text is what the Rust's Error displayed:
+// one_copy_already_open when another copy holds it. On Windows a holder seen running is answered
+// at once, and one that is ending is waited on for up to 5 seconds and then tried once more; a
+// holder with no recorded id, or whose process can't be opened, is answered at once. On macOS
+// and Linux a held lock is answered at once. On failure *lock holds nothing, and dropping it is
+// harmless. err's text is what the Rust's Error displayed:
 // "already open", what was wrong with the name, or "lock <full name>: <the OS's words>".
 STATUS enum status one_copy_claim(str name, struct one_copy_place place, struct one_copy_lock *lock,
                                   enum one_copy_why *why, struct error *err);

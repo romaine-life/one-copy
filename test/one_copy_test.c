@@ -63,7 +63,8 @@ static void test_clean(const char *full) {
     (void)remove(TEST_FOLDER);
 }
 
-static enum status test_take(const char *full, uint32_t wait_ms, struct one_copy_lock *lock, enum one_copy_why *why) {
+STATUS static enum status test_take(const char *full, uint32_t wait_ms, struct one_copy_lock *lock,
+                                     enum one_copy_why *why) {
     struct error err;
     enum status got = one_copy_take_within(full, STR(TEST_FOLDER), wait_ms, lock, why, &err);
     if (got != status_ok && *why != one_copy_already_open) {
@@ -208,7 +209,7 @@ TEST(a_claim_after_its_holder_died_takes_the_lock) {
     CHECK_NOT_CONTAINS(end.output, "claim:");
     struct one_copy_lock lock;
     enum one_copy_why why;
-    CHECK_EQ(test_take(name, ONE_COPY_RETRY_MS, &lock, &why), status_ok);
+    CHECK_EQ(test_take(name, one_copy_retry_ms, &lock, &why), status_ok);
     one_copy_drop(&lock);
     test_clean(name);
 }
@@ -263,7 +264,7 @@ TEST(a_running_holder_is_answered_at_once) {
     enum one_copy_why why;
     CHECK_EQ(test_take(name, 0, &lock, &why), status_ok);
     uint64_t start = one_copy_os_now_ms();
-    CHECK_EQ(test_take(name, ONE_COPY_RETRY_MS, &again, &why), status_failed);
+    CHECK_EQ(test_take(name, one_copy_retry_ms, &again, &why), status_failed);
     uint64_t took = one_copy_os_now_ms() - start;
     CHECK_EQ(why, one_copy_already_open);
     CHECK_LT(took, 1500);
@@ -286,7 +287,7 @@ TEST(a_holder_with_nothing_to_wait_on_is_answered_at_once) {
         enum one_copy_why why;
         one_copy_os_hold_as(name, cases[i].has_pid, cases[i].pid, &held);
         uint64_t start = one_copy_os_now_ms();
-        CHECK_EQ(test_take(name, ONE_COPY_RETRY_MS, &lock, &why), status_failed);
+        CHECK_EQ(test_take(name, one_copy_retry_ms, &lock, &why), status_failed);
         uint64_t took = one_copy_os_now_ms() - start;
         CHECK_EQ(why, one_copy_already_open);
         CHECK_LT(took, 1500);

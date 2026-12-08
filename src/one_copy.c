@@ -83,7 +83,7 @@ STATUS enum status one_copy_lock_name(str name, str scope, char *full, size_t si
     size_t n = name.len;
     if (scope.len > 0) {
         full[n++] = '-';
-        memcpy(full + n, scope.ptr, scope.len);
+        memcpy(&full[n], scope.ptr, scope.len);
         n += scope.len;
     }
     full[n] = '\0';
@@ -138,7 +138,7 @@ STATUS enum status one_copy_claim_within(str name, struct one_copy_place place, 
 
 STATUS enum status one_copy_claim(str name, struct one_copy_place place, struct one_copy_lock *lock,
                                   enum one_copy_why *why, struct error *err) {
-    return one_copy_claim_within(name, place, ONE_COPY_RETRY_MS, lock, why, err);
+    return one_copy_claim_within(name, place, one_copy_retry_ms, lock, why, err);
 }
 
 void one_copy_drop(struct one_copy_lock *lock) {
@@ -167,7 +167,7 @@ void one_copy_claim_or_exit_within(str name, struct one_copy_place place, uint32
 }
 
 void one_copy_claim_or_exit(str name, struct one_copy_place place) {
-    one_copy_claim_or_exit_within(name, place, ONE_COPY_RETRY_MS);
+    one_copy_claim_or_exit_within(name, place, one_copy_retry_ms);
 }
 
 bool one_copy_focus_running(str name, struct one_copy_place place) {

@@ -16,7 +16,7 @@
 
 // How long a claim waits for a lock whose holder isn't seen running, in ms.
 enum : uint32_t {
-    ONE_COPY_RETRY_MS = 5000,
+    one_copy_retry_ms = 5000,
 };
 
 // ---- os.c: the OS ----

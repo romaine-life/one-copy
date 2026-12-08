@@ -39,7 +39,8 @@ struct one_copy_place {
 // A held claim, let go by one_copy_drop or when the process ends. Its handles (Windows) or file
 // (macOS, Linux) are the OS's; nothing in it is allocated.
 struct one_copy_lock {
-    intptr_t os[2];
+    void *handles[2]; // Windows: the mutex, and the shared memory holding the recorded id
+    int fd;           // macOS and Linux: the lock file
 };
 
 // Why a claim didn't take the lock.

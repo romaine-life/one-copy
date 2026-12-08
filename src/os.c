@@ -107,17 +107,17 @@ STATUS enum status one_copy_os_take(const char *full, str folder, struct one_cop
         *taken = false;
         return status_ok;
     }
-    lock->os[0] = (intptr_t)mutex;
-    lock->os[1] = (intptr_t)os_record_pid(full, GetCurrentProcessId());
+    lock->handles[0] = mutex;
+    lock->handles[1] = os_record_pid(full, GetCurrentProcessId());
     *taken = true;
     return status_ok;
 }
 
 void one_copy_os_release(struct one_copy_lock *lock) {
     for (size_t i = 0; i < 2; i++) {
-        if (lock->os[i] != 0) {
-            CloseHandle((HANDLE)lock->os[i]);
-            lock->os[i] = 0;
+        if (lock->handles[i] != nullptr) {
+            CloseHandle(lock->handles[i]);
+            lock->handles[i] = nullptr;
         }
     }
 }
@@ -217,8 +217,8 @@ void one_copy_os_hold_as(const char *full, bool has_pid, uint32_t pid, struct on
         fprintf(stderr, "one-copy: make the mutex %s\n", full);
         abort();
     }
-    lock->os[0] = (intptr_t)mutex;
-    lock->os[1] = has_pid ? (intptr_t)os_record_pid(full, pid) : 0;
+    lock->handles[0] = mutex;
+    lock->handles[1] = has_pid ? os_record_pid(full, pid) : nullptr;
 }
 
 struct os_search {
@@ -229,7 +229,8 @@ struct os_search {
 // The first visible, unowned, activatable top-level window of the process searched for: an
 // app's main window, not a dialog it owns, a tool window or a no-activate helper window.
 static BOOL CALLBACK os_visit(HWND window, LPARAM param) {
-    struct os_search *search = (struct os_search *)param;
+    // EnumWindows hands back the LPARAM one_copy_os_focus gave it, the search's address.
+    struct os_search *search = (struct os_search *)param; // NOLINT(performance-no-int-to-ptr)
     DWORD owner = 0;
     GetWindowThreadProcessId(window, &owner);
     // A tool or no-activate window is never the app's main window: winit, under Bevy, keeps a
@@ -365,16 +366,15 @@ STATUS enum status one_copy_os_take(const char *full, str folder, struct one_cop
         os_fail(err, full, words);
         return status_failed;
     }
-    lock->os[0] = fd;
-    lock->os[1] = -1;
+    lock->fd = fd;
     *taken = true;
     return status_ok;
 }
 
 void one_copy_os_release(struct one_copy_lock *lock) {
-    if (lock->os[0] >= 0) {
-        close((int)lock->os[0]);
-        lock->os[0] = -1;
+    if (lock->fd >= 0) {
+        close(lock->fd);
+        lock->fd = -1;
     }
 }
 

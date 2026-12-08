@@ -262,13 +262,14 @@ void one_copy_os_sleep_ms(uint32_t ms) {
 
 void one_copy_os_stderr(const char *bytes, size_t len) {
     HANDLE out = GetStdHandle(STD_ERROR_HANDLE);
-    while (len > 0 && out != nullptr && out != INVALID_HANDLE_VALUE) {
+    size_t done = 0;
+    while (done < len && out != nullptr && out != INVALID_HANDLE_VALUE) {
         DWORD wrote = 0;
-        if (!WriteFile(out, bytes, len > 0x10000 ? 0x10000 : (DWORD)len, &wrote, nullptr) || wrote == 0) {
+        size_t left = len - done;
+        if (!WriteFile(out, &bytes[done], left > 0x10000 ? 0x10000 : (DWORD)left, &wrote, nullptr) || wrote == 0) {
             return;
         }
-        bytes += wrote;
-        len -= wrote;
+        done += wrote;
     }
 }
 
@@ -350,14 +351,14 @@ bool one_copy_os_lock_path(const char *full, char *path, size_t size) {
 
 // mkdir -p, each folder made 0700; false with errno set.
 static bool os_make_dirs(char *path) {
-    for (char *p = path + 1; *p != '\0'; p++) {
-        if (*p == '/') {
-            *p = '\0';
+    for (size_t i = 1; path[i] != '\0'; i++) {
+        if (path[i] == '/') {
+            path[i] = '\0';
             if (mkdir(path, 0700) != 0 && errno != EEXIST) {
-                *p = '/';
+                path[i] = '/';
                 return false;
             }
-            *p = '/';
+            path[i] = '/';
         }
     }
     return mkdir(path, 0700) == 0 || errno == EEXIST;
@@ -455,16 +456,16 @@ void one_copy_os_sleep_ms(uint32_t ms) {
 }
 
 void one_copy_os_stderr(const char *bytes, size_t len) {
-    while (len > 0) {
-        ssize_t wrote = write(2, bytes, len);
+    size_t done = 0;
+    while (done < len) {
+        ssize_t wrote = write(2, &bytes[done], len - done);
         if (wrote <= 0) {
             if (wrote < 0 && errno == EINTR) {
                 continue;
             }
             return;
         }
-        bytes += wrote;
-        len -= (size_t)wrote;
+        done += (size_t)wrote;
     }
 }
 

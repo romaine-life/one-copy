@@ -213,8 +213,7 @@ void one_copy_os_hold_as(const char *full, bool has_pid, uint32_t pid, struct on
     HANDLE mutex = CreateMutexW(nullptr, FALSE, name);
     ALLOC_DROP(alloc_heap(), name, count);
     if (mutex == nullptr) {
-        fprintf(stderr, "one-copy: make the mutex %s\n", full);
-        abort();
+        fault("one-copy: make the mutex %s", full);
     }
     lock->handles[0] = mutex;
     lock->handles[1] = has_pid ? os_record_pid(full, pid) : nullptr;

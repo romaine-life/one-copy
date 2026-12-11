@@ -72,5 +72,7 @@ STATUS enum status one_copy_claim_within(str name, struct one_copy_place place, 
                                          struct one_copy_lock *lock, enum one_copy_why *why, struct error *err);
 // one_copy_claim_or_exit with its wait as given.
 void one_copy_claim_or_exit_within(str name, struct one_copy_place place, uint32_t wait_ms);
+bool one_copy_claim_or_say_within(str name, struct one_copy_place place, uint32_t wait_ms,
+                                  struct one_copy_lock *lock);
 
 #endif

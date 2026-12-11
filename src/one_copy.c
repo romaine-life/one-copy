@@ -147,18 +147,18 @@ void one_copy_drop(struct one_copy_lock *lock) {
     one_copy_os_release(lock);
 }
 
-void one_copy_claim_or_exit_within(str name, struct one_copy_place place, uint32_t wait_ms) {
-    struct one_copy_lock lock;
+bool one_copy_claim_or_say_within(str name, struct one_copy_place place, uint32_t wait_ms,
+                                  struct one_copy_lock *lock) {
     enum one_copy_why why;
     struct error err;
-    if (one_copy_claim_within(name, place, wait_ms, &lock, &why, &err) == status_ok) {
-        return; // held for the process's life
+    if (one_copy_claim_within(name, place, wait_ms, lock, &why, &err) == status_ok) {
+        return true;
     }
     one_copy_os_stderr(name.ptr, name.len);
     if (why == one_copy_already_open) {
         static const char open[] = " is already open\n";
         one_copy_os_stderr(open, sizeof open - 1);
-        exit(1);
+        return false;
     }
     static const char couldnt[] = ": couldn't check for another open copy (";
     static const char anyway[] = "); starting anyway\n";
@@ -166,6 +166,18 @@ void one_copy_claim_or_exit_within(str name, struct one_copy_place place, uint32
     one_copy_os_stderr(couldnt, sizeof couldnt - 1);
     one_copy_os_stderr(text.ptr, text.len);
     one_copy_os_stderr(anyway, sizeof anyway - 1);
+    return true;
+}
+
+bool one_copy_claim_or_say(str name, struct one_copy_place place, struct one_copy_lock *lock) {
+    return one_copy_claim_or_say_within(name, place, one_copy_retry_ms, lock);
+}
+
+void one_copy_claim_or_exit_within(str name, struct one_copy_place place, uint32_t wait_ms) {
+    struct one_copy_lock lock; // held for the process's life
+    if (!one_copy_claim_or_say_within(name, place, wait_ms, &lock)) {
+        exit(1);
+    }
 }
 
 void one_copy_claim_or_exit(str name, struct one_copy_place place) {

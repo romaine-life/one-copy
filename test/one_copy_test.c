@@ -188,6 +188,20 @@ TEST(a_second_copy_prints_its_line_and_exits) {
     test_clean(name);
 }
 
+// In the world's one process an app's second copy is refused without the process ending, and the
+// app's lock, let go when its run ends, lets the next run take it.
+TEST(claim_or_say_refuses_a_second_copy_in_this_process_and_lets_go) {
+    char name[160];
+    test_name(name, sizeof name, "say");
+    struct one_copy_lock first, second;
+    CHECK(one_copy_claim_or_say_within(str_from(name), test_place(STR("")), 0, &first));
+    CHECK(!one_copy_claim_or_say_within(str_from(name), test_place(STR("")), 0, &second));
+    one_copy_drop(&first);
+    CHECK(one_copy_claim_or_say_within(str_from(name), test_place(STR("")), 0, &second));
+    one_copy_drop(&second);
+    test_clean(name);
+}
+
 TEST(a_lock_goes_with_its_process) {
     char name[160];
     test_name(name, sizeof name, "exit");

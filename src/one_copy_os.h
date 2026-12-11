@@ -32,6 +32,23 @@ STATUS enum status one_copy_os_take(const char *full, str folder, struct one_cop
 // the flock records no holder to wait on, *taken false at once.
 STATUS enum status one_copy_os_wait(const char *full, str folder, uint32_t ms, struct one_copy_lock *lock, bool *taken,
                                     struct error *err);
+// A lock the world this process took over from handed it (one_copy_handed): on Windows the
+// mutex opened and kept, and this process recorded, when it exists and its record names from (or
+// made, when it has gone since); on macOS and Linux the flock held through fd, the inherited
+// descriptor, which is closed when it doesn't hold it. *taken false otherwise, nothing kept.
+// status_failed with err when the OS refused.
+STATUS enum status one_copy_os_take_handed(const char *full, uint32_t from, int fd, struct one_copy_lock *lock,
+                                           bool *taken, struct error *err);
+// Records this process as the holder of a lock it holds (Windows; nothing elsewhere).
+void one_copy_os_record_self(const struct one_copy_lock *lock);
+// Closes a handed descriptor no claim took (macOS, Linux; fd -1 is nothing).
+void one_copy_os_close_fd(int fd);
+// One-copy's own lock over its lists of held and handed locks, taken by no other code.
+void one_copy_os_list_lock(void);
+void one_copy_os_list_unlock(void);
+// A copy of lock's descriptor sharing its flock, as a new build inherits it, for a test (-1 on
+// Windows).
+int one_copy_os_inherit(const struct one_copy_lock *lock);
 // Lets the lock go.
 void one_copy_os_release(struct one_copy_lock *lock);
 // Whether the lock's holder is a copy that is running: on Windows, its recorded process is

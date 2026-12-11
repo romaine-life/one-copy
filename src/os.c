@@ -112,6 +112,64 @@ STATUS enum status one_copy_os_take(const char *full, str folder, struct one_cop
     return status_ok;
 }
 
+STATUS enum status one_copy_os_take_handed(const char *full, uint32_t from, int fd, struct one_copy_lock *lock,
+                                           bool *taken, struct error *err) {
+    (void)fd;
+    size_t count;
+    wchar_t *name = os_wide_name(full, "", &count);
+    HANDLE mutex = CreateMutexW(nullptr, FALSE, name);
+    DWORD error = GetLastError();
+    ALLOC_DROP(alloc_heap(), name, count);
+    if (mutex == nullptr) {
+        char words[768];
+        os_words(error, words, sizeof words);
+        os_fail(err, full, words);
+        return status_failed;
+    }
+    // Held still by the world that handed it (its record names that world), or made here because
+    // that world has let it go since. Held by anyone else, it isn't this process's to keep.
+    uint32_t pid = 0;
+    if (error == ERROR_ALREADY_EXISTS && (!one_copy_os_holder_pid(full, &pid) || pid != from)) {
+        CloseHandle(mutex);
+        *taken = false;
+        return status_ok;
+    }
+    lock->handles[0] = mutex;
+    lock->handles[1] = os_record_pid(full, GetCurrentProcessId());
+    *taken = true;
+    return status_ok;
+}
+
+void one_copy_os_record_self(const struct one_copy_lock *lock) {
+    if (lock->handles[1] == nullptr) {
+        return;
+    }
+    void *view = MapViewOfFile(lock->handles[1], FILE_MAP_WRITE, 0, 0, 4);
+    if (view != nullptr) {
+        *(volatile uint32_t *)view = GetCurrentProcessId();
+        UnmapViewOfFile(view);
+    }
+}
+
+void one_copy_os_close_fd(int fd) {
+    (void)fd;
+}
+
+static SRWLOCK os_list_mu = SRWLOCK_INIT;
+
+void one_copy_os_list_lock(void) {
+    AcquireSRWLockExclusive(&os_list_mu);
+}
+
+void one_copy_os_list_unlock(void) {
+    ReleaseSRWLockExclusive(&os_list_mu);
+}
+
+int one_copy_os_inherit(const struct one_copy_lock *lock) {
+    (void)lock;
+    return -1;
+}
+
 void one_copy_os_release(struct one_copy_lock *lock) {
     for (size_t i = 0; i < 2; i++) {
         if (lock->handles[i] != nullptr) {
@@ -292,6 +350,7 @@ void one_copy_os_stderr(const char *bytes, size_t len) {
 
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -367,6 +426,50 @@ STATUS enum status one_copy_os_take(const char *full, str folder, struct one_cop
     lock->fd = fd;
     *taken = true;
     return status_ok;
+}
+
+STATUS enum status one_copy_os_take_handed(const char *full, uint32_t from, int fd, struct one_copy_lock *lock,
+                                           bool *taken, struct error *err) {
+    (void)full;
+    (void)from;
+    (void)err;
+    *taken = false;
+    if (fd < 0) {
+        return status_ok; // none was kept: the claim takes the lock as any other
+    }
+    // The inherited descriptor shares the old world's open file, and so its flock: taking it again
+    // on that file succeeds, and on any other it doesn't.
+    if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
+        close(fd);
+        return status_ok;
+    }
+    lock->fd = fd;
+    *taken = true;
+    return status_ok;
+}
+
+void one_copy_os_record_self(const struct one_copy_lock *lock) {
+    (void)lock; // the flock records no holder
+}
+
+void one_copy_os_close_fd(int fd) {
+    if (fd >= 0) {
+        close(fd);
+    }
+}
+
+static pthread_mutex_t os_list_mu = PTHREAD_MUTEX_INITIALIZER;
+
+void one_copy_os_list_lock(void) {
+    (void)pthread_mutex_lock(&os_list_mu);
+}
+
+void one_copy_os_list_unlock(void) {
+    (void)pthread_mutex_unlock(&os_list_mu);
+}
+
+int one_copy_os_inherit(const struct one_copy_lock *lock) {
+    return lock->fd < 0 ? -1 : fcntl(lock->fd, F_DUPFD_CLOEXEC, 0);
 }
 
 void one_copy_os_release(struct one_copy_lock *lock) {

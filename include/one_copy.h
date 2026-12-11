@@ -90,4 +90,34 @@ STATUS enum status one_copy_claim_or_focus(str name, struct one_copy_place place
 // taskbar instead.
 bool one_copy_focus_running(str name, struct one_copy_place place);
 
+// ---- The move (ORD-1047; kb ordos-move-each-piece-carries-its-own)
+//
+// A world moving onto a new build hands the new build each lock it holds. The new build's app
+// takes the lock over with its claim as it restores, while the old world still runs and holds its
+// own. Without this the claim would find the old world's ix.exe holding the lock and answer
+// "already open". The world (entry's "one-copy" part) carries the list; the move only conducts.
+
+// Calls each, under one-copy's own lock (so each must not call one-copy), for every lock this
+// process holds now: its whole name (scope included), and on macOS and Linux the descriptor that
+// holds its flock, which the new build inherits at the same number (-1 on Windows, where the lock
+// is a named mutex the new build opens by name).
+void one_copy_each_held(void (*each)(void *ctx, str full, int fd), void *ctx);
+
+// The new build: the world it takes over from, process from, handed it the lock whose whole name
+// is full, with fd as one_copy_each_held gave it (inherited; -1 on Windows). The next claim of that
+// name takes the lock over instead of being refused:
+// - on Windows when the lock's record still names from, so a copy outside the world that took the
+//   lock in between is still answered "already open". The claim then records this process.
+// - on macOS and Linux with the inherited descriptor, which holds the same flock.
+// A name too long to keep (over 127 bytes), or one handed when 32 already wait, isn't kept: its
+// claim is answered as any other.
+void one_copy_handed(str full, int fd, uint32_t from);
+
+// The old build has gone: each handed lock no claim took is let go (its descriptor closed).
+void one_copy_handed_clear(void);
+
+// The move failed and this world carries on: each lock it holds records this process again,
+// since a new build that took one over recorded itself before it ended.
+void one_copy_hand_back(void);
+
 #endif

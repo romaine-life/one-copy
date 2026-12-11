@@ -48,6 +48,10 @@ if (one_copy_claim_or_focus(STR("string-lab"), place, &err) != status_ok) {
 | `one_copy_claim(str name, struct one_copy_place place, struct one_copy_lock *lock, enum one_copy_why *why, struct error *err)` | The lock as a value: `status_failed` with `one_copy_already_open` when another copy holds it ([when it answers](#the-lock)), `one_copy_bad_name` or `one_copy_os` otherwise |
 | `one_copy_drop(struct one_copy_lock *lock)` | Lets it go before the process ends |
 | `one_copy_focus_running(str name, struct one_copy_place place)` | Brings the holder's window forward; `false` when it found none |
+| `one_copy_each_held(each, ctx)` | Each lock this process holds, by its whole name and its descriptor (-1 on Windows), for a move ([A move](#a-move)) |
+| `one_copy_handed(str full, int fd, uint32_t from)` | The new build: the world it took over from (process `from`) handed it that lock; the next claim of it takes it over |
+| `one_copy_handed_clear()` | The old build has gone: what no claim took is let go |
+| `one_copy_hand_back()` | The move failed: each lock this process holds records it again |
 
 `struct one_copy_place` is `{str scope; str folder;}`: the scope appended to every lock name
 when it isn't empty, and the folder lock files go in on macOS and Linux (made when it isn't
@@ -116,6 +120,30 @@ wrong with the name, or `lock <full name>: <the OS's words> (os error <n>)`.
   characters as a name. Where the scope comes from (the Rust read `ONE_COPY_SCOPE`) is the
   world's to say: one-copy reads no environment.
 
+## A move
+
+The world is one process, and a release moves it whole onto a new ix.exe (kb
+c-world-is-one-process). The new build restarts each app while the old world still runs and holds
+the app's lock, so a plain claim would find "the same program, running" and answer `already open`:
+the app was lost (ORD-1047). So the lock is handed over, as each piece of the world hands over its
+own state while the move only conducts (kb ordos-move-each-piece-carries-its-own):
+
+- One-copy lists the locks this process holds (a claim adds one, `one_copy_drop` takes it off),
+  in fixed lists, so a lock held for the process's life still leaves nothing allocated.
+- The old world: entry's "one-copy" part writes each, `one_copy_each_held`: its whole name, and on
+  macOS and Linux its descriptor, which the new build inherits at the same number.
+- The new build: the part's restore calls `one_copy_handed(full, fd, from)` for each before any
+  app starts. The app's claim of a handed name then takes the lock over:
+  - on Windows, by keeping the handle `CreateMutexW` gives for the mutex that already exists, and
+    recording itself, when the record still names `from`. A copy outside the world that took the
+    lock in between is answered as before.
+  - on macOS and Linux, by taking the flock again through the inherited descriptor, which shares
+    the old world's open file.
+- Once the old build has gone, `one_copy_handed_clear` lets go of what no claim took. When the move
+  fails, `one_copy_hand_back` records the old world again in each lock it holds.
+
+No app changes for this: it is in the claim every app already makes.
+
 ## Desktop apps
 
 `focus_running` reads the holder's recorded process id, finds that process's visible
@@ -148,7 +176,10 @@ lock freed when its holder exits without letting it go, or dies holding it, as t
 ends a copy. On Windows they also read back the holder's recorded process id, see a running
 holder answered in under 1.5 seconds (it takes milliseconds; the wait would take 5), and see a
 holder with nothing to wait on (no id recorded, or an id no process has) answered at once and
-its lock taken once it goes. The wait on an ending holder's process isn't tested: it needs a
+its lock taken once it goes. For a move they see a handed lock taken over while its holder still holds it,
+a second copy then refused, a handed lock no claim took let go, one let go since taken as new, and
+on Windows a handed lock someone else now holds refused and a failed move recording the old world
+again. The wait on an ending holder's process isn't tested: it needs a
 copy running beside the test, and `RUN_CHILD` waits for its copy to end. Each name carries a
 hash of the working folder, the same in the test and its copies, so a run beside his open apps
 or another checkout's run never touches their locks; on macOS and Linux the lock files go in

@@ -4,8 +4,9 @@
 // program (CHILD and RUN_CHILD) to see claim_or_exit print its line and exit 1, and a lock freed
 // when its holder ends without letting it go, by exiting or by dying. On Windows also the holder's
 // recorded process id, a running holder answered at once, and a holder not seen running with
-// nothing to wait on answered at once. Nothing opens a window, and on macOS and Linux no lock file
-// outlives the run.
+// nothing to wait on answered at once. A move's hand-over (ORD-1047) in one process: a handed lock
+// taken over, one no claim took let go, and on Windows one someone else holds refused and the old
+// world recorded again. Nothing opens a window, and on macOS and Linux no lock file outlives the run.
 //
 // This program and the copies RUN_CHILD starts run in the same folder, so they agree on every
 // lock's name without being told it. It finds that folder through the OS, so this file is marked
@@ -254,6 +255,92 @@ TEST(nothing_to_focus_when_nobody_holds_the_lock) {
     CHECK(!one_copy_os_focus(test_name(name, sizeof name, "focus")));
 }
 
+// ---- the move (ORD-1047): a world hands its locks to the new build, whose claim takes them over
+
+struct seen_held {
+    const char *full;
+    bool found;
+    int fd;
+};
+
+static void see_held(void *ctx, str full, int fd) {
+    struct seen_held *seen = ctx;
+    if (str_eq(full, str_from(seen->full))) {
+        seen->found = true;
+        seen->fd = fd;
+    }
+}
+
+static bool test_held(const char *full, int *fd) {
+    struct seen_held seen = {.full = full, .found = false, .fd = -1};
+    one_copy_each_held(see_held, &seen);
+    *fd = seen.fd;
+    return seen.found;
+}
+
+// The old world and the new are this one process here: the lock handed is the one this test holds,
+// its descriptor inherited as a copy that shares its flock (macOS, Linux).
+TEST(a_handed_lock_is_taken_over_while_its_holder_still_holds_it) {
+    char name[160];
+    test_name(name, sizeof name, "handed");
+    struct one_copy_lock old, taken, again;
+    enum one_copy_why why;
+    CHECK_EQ(test_take(name, 0, &old, &why), status_ok);
+    int fd = -2;
+    CHECK(test_held(name, &fd));
+    CHECK_EQ(fd, old.fd);
+    one_copy_handed(str_from(name), one_copy_os_inherit(&old), one_copy_os_pid());
+    CHECK_EQ(test_take(name, 0, &taken, &why), status_ok);
+    // Handed once: a second copy is refused, while either holds it.
+    CHECK_EQ(test_take(name, 0, &again, &why), status_failed);
+    CHECK_EQ(why, one_copy_already_open);
+    one_copy_drop(&old);
+    CHECK_EQ(test_take(name, 0, &again, &why), status_failed);
+    CHECK(test_held(name, &fd));
+    one_copy_drop(&taken);
+    CHECK(!test_held(name, &fd));
+    CHECK_EQ(test_take(name, 0, &again, &why), status_ok);
+    one_copy_drop(&again);
+    test_clean(name);
+}
+
+// A handed lock no claim took, once the old world has gone, is let go: a claim is answered as any.
+TEST(what_no_claim_took_is_let_go) {
+    char name[160];
+    test_name(name, sizeof name, "unclaimed");
+    struct one_copy_lock old, lock;
+    enum one_copy_why why;
+    CHECK_EQ(test_take(name, 0, &old, &why), status_ok);
+    one_copy_handed(str_from(name), one_copy_os_inherit(&old), one_copy_os_pid());
+    one_copy_handed_clear();
+    CHECK_EQ(test_take(name, 0, &lock, &why), status_failed);
+    CHECK_EQ(why, one_copy_already_open);
+    one_copy_drop(&old);
+    CHECK_EQ(test_take(name, 0, &lock, &why), status_ok);
+    one_copy_drop(&lock);
+    test_clean(name);
+}
+
+// Handed, but the old world had let it go before the claim: the claim takes it as new.
+TEST(a_handed_lock_let_go_since_is_taken_as_new) {
+    char name[160];
+    test_name(name, sizeof name, "let-go");
+    struct one_copy_lock old, lock, again;
+    enum one_copy_why why;
+    CHECK_EQ(test_take(name, 0, &old, &why), status_ok);
+    int fd = one_copy_os_inherit(&old);
+    one_copy_drop(&old);
+#ifndef _WIN32
+    one_copy_os_close_fd(fd); // the old world's open file is gone with it
+    fd = -1;
+#endif
+    one_copy_handed(str_from(name), fd, one_copy_os_pid());
+    CHECK_EQ(test_take(name, 0, &lock, &why), status_ok);
+    CHECK_EQ(test_take(name, 0, &again, &why), status_failed);
+    one_copy_drop(&lock);
+    test_clean(name);
+}
+
 #ifdef _WIN32
 
 TEST(the_holder_records_its_process_id) {
@@ -311,6 +398,39 @@ TEST(a_holder_with_nothing_to_wait_on_is_answered_at_once) {
         CHECK_EQ(test_take(name, 0, &lock, &why), status_ok);
         one_copy_drop(&lock);
     }
+}
+
+// The lock was handed, but a copy outside the world holds it now (its record names another
+// process): it isn't taken over, and the claim is answered as any.
+TEST(a_handed_lock_someone_else_holds_is_refused) {
+    char name[160];
+    test_name(name, sizeof name, "outsider");
+    struct one_copy_lock outsider, lock;
+    enum one_copy_why why;
+    one_copy_os_hold_as(name, true, 0xfffffff0U, &outsider);
+    one_copy_handed(str_from(name), -1, one_copy_os_pid());
+    CHECK_EQ(test_take(name, 0, &lock, &why), status_failed);
+    CHECK_EQ(why, one_copy_already_open);
+    one_copy_os_release(&outsider);
+}
+
+// A new build that took a lock over recorded itself; the move failed, and the old world records
+// itself again.
+TEST(a_failed_move_records_the_old_world_again) {
+    char name[160];
+    test_name(name, sizeof name, "hand-back");
+    struct one_copy_lock lock, new_build;
+    enum one_copy_why why;
+    CHECK_EQ(test_take(name, 0, &lock, &why), status_ok);
+    one_copy_os_hold_as(name, true, 0xfffffff0U, &new_build);
+    one_copy_os_release(&new_build);
+    uint32_t pid = 0;
+    CHECK(one_copy_os_holder_pid(name, &pid));
+    CHECK_EQ(pid, 0xfffffff0U);
+    one_copy_hand_back();
+    CHECK(one_copy_os_holder_pid(name, &pid));
+    CHECK_EQ(pid, one_copy_os_pid());
+    one_copy_drop(&lock);
 }
 
 #endif

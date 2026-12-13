@@ -286,7 +286,7 @@ struct os_search {
 // app's main window, not a dialog it owns, a tool window or a no-activate helper window.
 static BOOL CALLBACK os_visit(HWND window, LPARAM param) {
     // EnumWindows hands back the LPARAM one_copy_os_focus gave it, the search's address.
-    struct os_search *search = (struct os_search *)param; // NOLINT(performance-no-int-to-ptr)
+    struct os_search *search = (struct os_search *)param;
     DWORD owner = 0;
     GetWindowThreadProcessId(window, &owner);
     // A tool or no-activate window is never the app's main window: winit, under Bevy, keeps a

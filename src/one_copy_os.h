@@ -6,7 +6,7 @@
 #define ONE_COPY_OS_H
 
 #if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
-#define _POSIX_C_SOURCE 200809L // NOLINT(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp): POSIX 2008, under -std=c23 (glibc's sys/file.h declares flock without more)
+#define _POSIX_C_SOURCE 200809L // POSIX 2008, under -std=c23 (glibc's sys/file.h declares flock without more)
 #endif
 
 #include <stddef.h>

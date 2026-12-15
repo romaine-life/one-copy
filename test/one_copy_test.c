@@ -1,5 +1,5 @@
 // house: os
-// The Rust's tests, carried over onto Ammon's harness (<ammon_test.h>): a name claimed twice and
+// The Rust's tests, carried over onto the builder's harness (<test_harness.h>): a name claimed twice and
 // the second refused, released and taken, a scope giving a separate lock, and copies of this
 // program (CHILD and RUN_CHILD) to see claim_or_exit print its line and exit 1, and a lock freed
 // when its holder ends without letting it go, by exiting or by dying. On Windows also the holder's
@@ -13,7 +13,7 @@
 // as an OS file.
 #include "../src/one_copy_os.h"
 
-#include <ammon_test.h>
+#include <test_harness.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,7 +23,7 @@
 #include <windows.h>
 #endif
 
-// The folder lock files go in on macOS and Linux: under the working folder, where Ammon runs the
+// The folder lock files go in on macOS and Linux: under the working folder, where the builder runs the
 // test.
 #define TEST_FOLDER "one-copy-test-locks"
 
@@ -162,7 +162,7 @@ TEST(the_scope_comes_from_the_place) {
     struct one_copy_lock held;
     enum one_copy_why why;
     CHECK_EQ(test_take(name, 0, &held, &why), status_ok);
-    struct ammon_test_end end = RUN_CHILD(claim_or_exit_scoped);
+    struct test_harness_end end = RUN_CHILD(claim_or_exit_scoped);
     CHECK(end.ok);
     CHECK_EQ(end.output.len, 0);
     one_copy_drop(&held);
@@ -177,7 +177,7 @@ TEST(a_second_copy_prints_its_line_and_exits) {
     struct one_copy_lock lock;
     enum one_copy_why why;
     CHECK_EQ(test_take(name, 0, &lock, &why), status_ok);
-    struct ammon_test_end end = RUN_CHILD(claim_or_exit);
+    struct test_harness_end end = RUN_CHILD(claim_or_exit);
     CHECK(end.exited);
     CHECK_EQ(end.code, 1);
     snprintf(want, sizeof want, "%s is already open\n", name);
@@ -206,7 +206,7 @@ TEST(claim_or_say_refuses_a_second_copy_in_this_process_and_lets_go) {
 TEST(a_lock_goes_with_its_process) {
     char name[160];
     test_name(name, sizeof name, "exit");
-    struct ammon_test_end end = RUN_CHILD(hold_and_exit);
+    struct test_harness_end end = RUN_CHILD(hold_and_exit);
     CHECK(end.ok);
     CHECK_EQ(end.output.len, 0);
     struct one_copy_lock lock;
@@ -221,7 +221,7 @@ TEST(a_lock_goes_with_its_process) {
 TEST(a_claim_after_its_holder_died_takes_the_lock) {
     char name[160];
     test_name(name, sizeof name, "died");
-    struct ammon_test_end end = RUN_CHILD(hold_and_die);
+    struct test_harness_end end = RUN_CHILD(hold_and_die);
     CHECK(!end.ok);
     CHECK_NOT_CONTAINS(end.output, "claim:");
     struct one_copy_lock lock;

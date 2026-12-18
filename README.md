@@ -160,7 +160,7 @@ to give the foreground away. On macOS and Linux there is no window to find:
 | `src/one_copy.c` | The checked name, the scope and the wait |
 | `src/os.c` | The lock per platform (`// house: os`): on Windows also the recorded process id, the check that its holder is running, and the window search; on macOS and Linux the flock. A platform no home app runs on isn't built |
 | `src/one_copy_os.h` | What `os.c` gives `one_copy.c`, and what the tests reach below the public calls |
-| `test/one_copy_test.c` | The tests, on anvil/builder's harness (`<test_harness.h>`): copies of the program are its `CHILD`ren, run by `RUN_CHILD` (`// house: os`, as it reads the working folder on Windows) |
+| `test/one_copy_test.c` | The tests, on ix/builder's harness (`<test_harness.h>`): copies of the program are its `CHILD`ren, run by `RUN_CHILD` (`// house: os`, as it reads the working folder on Windows) |
 
 ## Testing
 

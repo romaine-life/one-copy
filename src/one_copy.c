@@ -1,5 +1,6 @@
-// The claim: a checked name, the scope, and the wait around the OS's lock (os.c).
+// The claim: a checked name, the scope, and the wait around the OS's lock (ix/platform's instance.h).
 #include "one_copy_os.h"
+#include "platform.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -93,7 +94,7 @@ STATUS enum status one_copy_lock_name(str name, str scope, char *full, size_t si
 // ---- the locks this process holds, and those a world it took over from handed it (ORD-1047)
 //
 // Fixed lists, so nothing is left allocated by a lock held for the process's life (kb
-// c-world-verification), under one-copy's own lock (os.c).
+// c-world-verification), under one-copy's own lock, taken by no other code.
 
 enum : size_t {
     list_max = 32,       // locks one process holds, or was handed, at once
@@ -115,10 +116,12 @@ struct handed_lock {
 
 static struct held_lock held[list_max];
 static struct handed_lock handed[list_max];
+static struct platform_mutex one_copy_list_mu = PLATFORM_MUTEX_INIT;
 
 // Whether a and b are one held lock: the same mutex (Windows) or descriptor (macOS, Linux).
 static bool same_lock(const struct one_copy_lock *a, const struct one_copy_lock *b) {
-    return (a->handles[0] != nullptr && a->handles[0] == b->handles[0]) || (a->fd >= 0 && a->fd == b->fd);
+    return (a->os.handles[0] != nullptr && a->os.handles[0] == b->os.handles[0]) ||
+           (a->os.fd >= 0 && a->os.fd == b->os.fd);
 }
 
 // A lock just taken, listed. One that doesn't fit isn't listed, and a move doesn't hand it on.
@@ -127,7 +130,7 @@ static void held_add(const char *full, const struct one_copy_lock *lock) {
     if (n >= list_name_max) {
         return;
     }
-    one_copy_os_list_lock();
+    platform_mutex_lock(&one_copy_list_mu);
     for (size_t i = 0; i < list_max; i++) {
         if (!held[i].used) {
             held[i].used = true;
@@ -136,24 +139,24 @@ static void held_add(const char *full, const struct one_copy_lock *lock) {
             break;
         }
     }
-    one_copy_os_list_unlock();
+    platform_mutex_unlock(&one_copy_list_mu);
 }
 
 static void held_remove(const struct one_copy_lock *lock) {
-    one_copy_os_list_lock();
+    platform_mutex_lock(&one_copy_list_mu);
     for (size_t i = 0; i < list_max; i++) {
         if (held[i].used && same_lock(&held[i].lock, lock)) {
             held[i] = (struct held_lock){0};
             break;
         }
     }
-    one_copy_os_list_unlock();
+    platform_mutex_unlock(&one_copy_list_mu);
 }
 
 // The handed lock named full, taken off the list into *out: false when none was handed.
 static bool handed_take(const char *full, struct handed_lock *out) {
     bool found = false;
-    one_copy_os_list_lock();
+    platform_mutex_lock(&one_copy_list_mu);
     for (size_t i = 0; i < list_max && !found; i++) {
         if (handed[i].used && strcmp(handed[i].full, full) == 0) {
             *out = handed[i];
@@ -161,27 +164,27 @@ static bool handed_take(const char *full, struct handed_lock *out) {
             found = true;
         }
     }
-    one_copy_os_list_unlock();
+    platform_mutex_unlock(&one_copy_list_mu);
     return found;
 }
 
 void one_copy_each_held(void (*each)(void *ctx, str full, int fd), void *ctx) {
-    one_copy_os_list_lock();
+    platform_mutex_lock(&one_copy_list_mu);
     for (size_t i = 0; i < list_max; i++) {
         if (held[i].used) {
-            each(ctx, str_from(held[i].full), held[i].lock.fd);
+            each(ctx, str_from(held[i].full), held[i].lock.os.fd);
         }
     }
-    one_copy_os_list_unlock();
+    platform_mutex_unlock(&one_copy_list_mu);
 }
 
 void one_copy_handed(str full, int fd, uint32_t from) {
     if (full.len >= list_name_max) {
-        one_copy_os_close_fd(fd);
+        platform_instance_close_fd(fd);
         return;
     }
     bool kept = false;
-    one_copy_os_list_lock();
+    platform_mutex_lock(&one_copy_list_mu);
     for (size_t i = 0; i < list_max && !kept; i++) {
         if (!handed[i].used) {
             handed[i] = (struct handed_lock){.used = true, .fd = fd, .from = from};
@@ -190,31 +193,31 @@ void one_copy_handed(str full, int fd, uint32_t from) {
             kept = true;
         }
     }
-    one_copy_os_list_unlock();
+    platform_mutex_unlock(&one_copy_list_mu);
     if (!kept) {
-        one_copy_os_close_fd(fd);
+        platform_instance_close_fd(fd);
     }
 }
 
 void one_copy_handed_clear(void) {
-    one_copy_os_list_lock();
+    platform_mutex_lock(&one_copy_list_mu);
     for (size_t i = 0; i < list_max; i++) {
         if (handed[i].used) {
-            one_copy_os_close_fd(handed[i].fd);
+            platform_instance_close_fd(handed[i].fd);
             handed[i] = (struct handed_lock){0};
         }
     }
-    one_copy_os_list_unlock();
+    platform_mutex_unlock(&one_copy_list_mu);
 }
 
 void one_copy_hand_back(void) {
-    one_copy_os_list_lock();
+    platform_mutex_lock(&one_copy_list_mu);
     for (size_t i = 0; i < list_max; i++) {
         if (held[i].used) {
-            one_copy_os_record_self(&held[i].lock);
+            platform_instance_record_self(&held[i].lock.os);
         }
     }
-    one_copy_os_list_unlock();
+    platform_mutex_unlock(&one_copy_list_mu);
 }
 
 // ---- the claim
@@ -222,20 +225,21 @@ void one_copy_hand_back(void) {
 STATUS enum status one_copy_take_within(const char *full, str folder, uint32_t wait_ms, struct one_copy_lock *lock,
                                         enum one_copy_why *why, struct error *err) {
     // Empty until taken, so dropping a lock whose claim failed lets nothing go.
-    *lock = (struct one_copy_lock){.fd = -1};
+    *lock = (struct one_copy_lock){.os = {.fd = -1}};
     bool taken = false;
     // Handed by the world this one took over from: taken over while that world still holds it.
     struct handed_lock h;
-    if (handed_take(full, &h) && one_copy_os_take_handed(full, h.from, h.fd, lock, &taken, err) != status_ok) {
+    if (handed_take(full, &h) &&
+        platform_instance_take_handed(full, h.from, h.fd, &lock->os, &taken, err) != status_ok) {
         *why = one_copy_os;
         return status_failed;
     }
-    if (!taken && one_copy_os_take(full, folder, lock, &taken, err) != status_ok) {
+    if (!taken && platform_instance_take(full, folder, &lock->os, &taken, err) != status_ok) {
         *why = one_copy_os;
         return status_failed;
     }
-    if (!taken && wait_ms > 0 && !one_copy_os_holder_running(full) &&
-        one_copy_os_wait(full, folder, wait_ms, lock, &taken, err) != status_ok) {
+    if (!taken && wait_ms > 0 && !platform_instance_holder_running(full) &&
+        platform_instance_wait(full, folder, wait_ms, &lock->os, &taken, err) != status_ok) {
         *why = one_copy_os;
         return status_failed;
     }
@@ -282,7 +286,7 @@ STATUS enum status one_copy_claim(str name, struct one_copy_place place, struct 
 void one_copy_drop(struct one_copy_lock *lock) {
     // Off the list first: a descriptor's number is free for reuse once closed.
     held_remove(lock);
-    one_copy_os_release(lock);
+    platform_instance_release(&lock->os);
 }
 
 bool one_copy_claim_or_say_within(str name, struct one_copy_place place, uint32_t wait_ms,
@@ -292,18 +296,18 @@ bool one_copy_claim_or_say_within(str name, struct one_copy_place place, uint32_
     if (one_copy_claim_within(name, place, wait_ms, lock, &why, &err) == status_ok) {
         return true;
     }
-    one_copy_os_stderr(name.ptr, name.len);
+    platform_process_stderr(name);
     if (why == one_copy_already_open) {
         static const char open[] = " is already open\n";
-        one_copy_os_stderr(open, sizeof open - 1);
+        platform_process_stderr((str){open, sizeof open - 1});
         return false;
     }
     static const char couldnt[] = ": couldn't check for another open copy (";
     static const char anyway[] = "); starting anyway\n";
     str text = error_text(&err);
-    one_copy_os_stderr(couldnt, sizeof couldnt - 1);
-    one_copy_os_stderr(text.ptr, text.len);
-    one_copy_os_stderr(anyway, sizeof anyway - 1);
+    platform_process_stderr((str){couldnt, sizeof couldnt - 1});
+    platform_process_stderr(text);
+    platform_process_stderr((str){anyway, sizeof anyway - 1});
     return true;
 }
 
@@ -329,7 +333,7 @@ bool one_copy_focus_running(str name, struct one_copy_place place) {
     if (one_copy_full_name(name, place.scope, &full, &size, &err) != status_ok) {
         return false;
     }
-    bool focused = one_copy_os_focus(full);
+    bool focused = platform_instance_focus(full);
     ALLOC_DROP(alloc_heap(), full, size);
     return focused;
 }

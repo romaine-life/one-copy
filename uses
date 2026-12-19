@@ -1,2 +1,6 @@
 # The world components one-copy's C uses (ORD-154): one <owner/repo> a line, no versions.
 ix/base
+# The lock itself, the OS's part (platform/instance.h), and its word on stderr.
+ix/platform
+# platform's core.h names logline's levels (enum logline_level) in its log calls.
+ix/logline

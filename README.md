@@ -74,11 +74,11 @@ wrong with the name, or `lock <full name>: <the OS's words> (os error <n>)`.
   app that claims and runs on passes the allocator's leak check at exit (kb
   c-world-verification). The calls grab the full lock name from base's heap and drop it before
   they return, before `exit` too.
-- **Its OS calls are in one file, `src/os.c`,** marked `// house: os` (Nelson, 2026-12-08: an
-  exception to kb c-world-platforms, as the Rust called the OS itself). `src/one_copy_os.h`
-  declares them; every file of `src/` includes it first, as it defines `_POSIX_C_SOURCE` (POSIX 2008,
-  which declares `flock`) for POSIX's names under `-std=c23` in the component's one unit.
-- **stderr is written as bytes** (`WriteFile`, `write`), so the line ends in `\n` on Windows too,
+- **It calls the OS through ix/platform** (`platform/instance.h`, kb c-world-platforms): the
+  mutex, the recorded id, the flock and the window search are platform's, moved there from
+  one-copy's own `src/os.c` on 2026-12-19. one-copy names the lock, keeps its lists and says what
+  happened.
+- **stderr is written as bytes** (platform's `platform_process_stderr`: `WriteFile`, `write`), so the line ends in `\n` on Windows too,
   as the Rust's `eprintln!` wrote it.
 
 ## The lock
@@ -158,8 +158,7 @@ to give the foreground away. On macOS and Linux there is no window to find:
 | --- | --- |
 | `include/one_copy.h` | The calls |
 | `src/one_copy.c` | The checked name, the scope and the wait |
-| `src/os.c` | The lock per platform (`// house: os`): on Windows also the recorded process id, the check that its holder is running, and the window search; on macOS and Linux the flock. A platform no home app runs on isn't built |
-| `src/one_copy_os.h` | What `os.c` gives `one_copy.c`, and what the tests reach below the public calls |
+| `src/one_copy_os.h` | What the tests reach below the public calls; the lock per platform is ix/platform's `platform/instance.h` |
 | `test/one_copy_test.c` | The tests, on ix/builder's harness (`<test_harness.h>`): copies of the program are its `CHILD`ren, run by `RUN_CHILD` (`// house: os`, as it reads the working folder on Windows) |
 
 ## Testing

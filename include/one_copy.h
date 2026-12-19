@@ -27,6 +27,7 @@
 #include <stdint.h>
 
 #include "base.h"
+#include "platform/instance.h"
 
 // Where a claim's lock is, handed by the caller. scope, when not empty, is appended to every lock
 // name, so a copy on a throwaway test world runs beside his. folder is the folder lock files go in
@@ -37,11 +38,10 @@ struct one_copy_place {
     str folder;
 };
 
-// A held claim, let go by one_copy_drop or when the process ends. Its handles (Windows) or file
-// (macOS, Linux) are the OS's; nothing in it is allocated.
+// A held claim, let go by one_copy_drop or when the process ends: ix/platform's lock (its handles
+// on Windows, its file on macOS and Linux, the OS's); nothing in it is allocated.
 struct one_copy_lock {
-    void *handles[2]; // Windows: the mutex, and the shared memory holding the recorded id
-    int fd;           // macOS and Linux: the lock file
+    struct platform_instance_lock os;
 };
 
 // Why a claim didn't take the lock.

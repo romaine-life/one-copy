@@ -47,6 +47,7 @@ if (one_copy_claim_or_focus(STR("string-lab"), place, &err) != status_ok) {
 | `one_copy_claim_or_focus(str name, struct one_copy_place place, struct error *err)` | Holds the lock for the process's life, or brings the running copy's window forward and exits 0 |
 | `one_copy_claim(str name, struct one_copy_place place, struct one_copy_lock *lock, enum one_copy_why *why, struct error *err)` | The lock as a value: `status_failed` with `one_copy_already_open` when another copy holds it ([when it answers](#the-lock)), `one_copy_bad_name` or `one_copy_os` otherwise |
 | `one_copy_drop(struct one_copy_lock *lock)` | Lets it go before the process ends |
+| `one_copy_folder(struct buf *out, str runtime, str cache, str home)` | The folder for `place.folder` on macOS and Linux, from the environment's values its caller read; nothing on Windows |
 | `one_copy_focus_running(str name, struct one_copy_place place)` | Brings the holder's window forward; `false` when it found none |
 | `one_copy_each_held(each, ctx)` | Each lock this process holds, by its whole name and its descriptor (-1 on Windows), for a move ([A move](#a-move)) |
 | `one_copy_handed(str full, int fd, uint32_t from)` | The new build: the world it took over from (process `from`) handed it that lock; the next claim of it takes it over |
@@ -92,6 +93,10 @@ wrong with the name, or `lock <full name>: <the OS's words> (os error <n>)`.
 - **macOS and Linux:** an `flock` on `<name>.lock` in the folder the caller hands it
   (`place.folder`, made 0700 when it isn't there; the Rust looked up `$XDG_RUNTIME_DIR` or the
   user's cache folder itself), opened close-on-exec. The lock goes with the process; the file stays, empty.
+  Every app makes that folder with `one_copy_folder(&folder, runtime, cache, home)`, handing it the
+  values of `XDG_RUNTIME_DIR`, `XDG_CACHE_HOME` and `HOME` it read itself: the runtime folder when it
+  is one, else the cache's when absolute, else `~/.cache`, with `one-copy` under it (seven apps each
+  had a copy of this; spotify-player's left `one-copy` off, so its lock file there moves into it).
 - **Answering:** on Windows, a claim that finds the lock held reads the holder's recorded
   process id and answers at once (`<name> is already open`, or the window brought forward)
   when that process is running and is the same program: it opens

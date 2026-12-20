@@ -38,6 +38,12 @@ struct one_copy_place {
     str folder;
 };
 
+// The folder lock files go in on macOS and Linux, as one-copy's Rust chose it, appended to out, from what
+// the caller read of the environment and hands it (one-copy reads none): runtime (XDG_RUNTIME_DIR) when it
+// names a folder, else cache (XDG_CACHE_HOME) when it is absolute, else home's (HOME) .cache, and one-copy
+// under that. Nothing on Windows, where the lock is a named mutex. Every app's place.folder is this.
+void one_copy_folder(struct buf *out, str runtime, str cache, str home);
+
 // A held claim, let go by one_copy_drop or when the process ends: ix/platform's lock (its handles
 // on Windows, its file on macOS and Linux, the OS's); nothing in it is allocated.
 struct one_copy_lock {

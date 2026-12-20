@@ -1,45 +1,30 @@
 // The claim: a checked name, the scope, and the wait around the OS's lock (ix/platform's instance.h).
 #include "one_copy_os.h"
+#include "base/ascii.h"
 #include "platform.h"
 
 #include <stdlib.h>
 #include <string.h>
 
-// The Rust's {:?} of a string into b: quoted, with \" \\ \t \r \n \0 and other control
-// characters as \u{..} escaped.
-static void one_copy_put_debug(struct buf *b, str s) {
-    buf_put_byte(b, '"');
-    for (size_t i = 0; i < s.len; i++) {
-        unsigned char c = (unsigned char)s.ptr[i];
-        switch (c) {
-        case '"':
-            buf_put(b, STR("\\\""));
-            break;
-        case '\\':
-            buf_put(b, STR("\\\\"));
-            break;
-        case '\t':
-            buf_put(b, STR("\\t"));
-            break;
-        case '\r':
-            buf_put(b, STR("\\r"));
-            break;
-        case '\n':
-            buf_put(b, STR("\\n"));
-            break;
-        case '\0':
-            buf_put(b, STR("\\0"));
-            break;
-        default:
-            if (c < 0x20 || c == 0x7f) {
-                buf_format(b, "\\u{%x}", (unsigned)c);
-            } else {
-                buf_put_byte(b, (char)c);
-            }
-            break;
-        }
+void one_copy_folder(struct buf *out, str runtime, str cache, str home) {
+#ifdef _WIN32
+    (void)out;
+    (void)runtime;
+    (void)cache;
+    (void)home;
+#else
+    struct buf base;
+    buf_init(&base, alloc_heap());
+    if (runtime.len > 0 && platform_is_dir(runtime)) {
+        buf_put(&base, runtime);
+    } else if (platform_path_is_absolute(cache)) {
+        buf_put(&base, cache);
+    } else {
+        platform_path_join(&base, home, STR(".cache"));
     }
-    buf_put_byte(b, '"');
+    platform_path_join(out, buf_str(&base), STR("one-copy"));
+    buf_drop(&base);
+#endif
 }
 
 static bool one_copy_valid(str s) {
@@ -62,7 +47,7 @@ static void one_copy_name_error(struct error *err, str prefix, str s, str suffix
     struct buf b;
     buf_init(&b, alloc_heap());
     buf_put(&b, prefix);
-    one_copy_put_debug(&b, s);
+    ascii_quote(&b, ascii_quote_rust, s);
     buf_put(&b, suffix);
     error_set(err, "%.*s", (int)b.len, b.ptr);
     buf_drop(&b);

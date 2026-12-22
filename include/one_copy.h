@@ -1,11 +1,9 @@
 // Keeps each interactive home app to one copy (FP-17, AHT-218).
 //
-// An app calls one_copy_claim_or_say (a terminal app in the world's one process),
-// one_copy_claim_or_exit (a terminal app that is its own program) or one_copy_claim_or_focus (a
-// desktop app) at the start of its interactive run, never at the top of main: its subcommands, a
-// --list, a version or an engine it starts must still run while it is open. The first copy holds a per-user
-// named lock until it ends; a later copy prints "<name> is already open" and exits 1, or brings
-// the running copy's window forward and exits 0.
+// An app calls one_copy_claim_or_say at the start of its interactive run, never sooner: its
+// subcommands, a --list, a version or an engine it starts must still run while it is open. The first
+// copy holds a per-user named lock until it ends; a later copy says "<name> is already open" and its
+// run returns 1. Nothing here ends the process, which is the whole of ix.
 //
 // The lock is a named mutex, Local\one-copy-<name>, on Windows, and an flock on <name>.lock in a
 // folder the caller names on macOS and Linux. Neither is inherited by a program the app starts,
@@ -70,24 +68,12 @@ STATUS enum status one_copy_claim(str name, struct one_copy_place place, struct 
 // Lets a claim go before the process ends.
 void one_copy_drop(struct one_copy_lock *lock);
 
-// Holds the lock called name for the rest of the process's life, or, when another copy holds it,
-// prints "<name> is already open" to stderr and exits 1. A lock that can't be checked at all is
-// reported on stderr and the app starts anyway: a lock that fails never keeps him out of his app.
-void one_copy_claim_or_exit(str name, struct one_copy_place place);
-
-// one_copy_claim_or_exit for an app in the world's one process (kb c-world-is-one-process), where
-// exiting would end every app and a lock held for the process's life would keep the app shut out
-// once closed: true with *lock held, which the app lets go with one_copy_drop when its run ends;
-// false when another copy holds it (in this process or another), with "<name> is already open"
-// said on stderr, for the app to return 1. A lock that can't be checked is said as
-// one_copy_claim_or_exit says it and is true, with *lock holding nothing (dropping it is harmless).
+// An app's claim (kb c-world-is-one-process): true with *lock held, which the app lets go with
+// one_copy_drop when its run ends; false when another copy holds it (in this process or another),
+// with "<name> is already open" said on stderr, for the app to return 1. A lock that can't be
+// checked at all is reported on stderr and is true, with *lock holding nothing (dropping it is
+// harmless): a lock that fails never keeps him out of his app.
 bool one_copy_claim_or_say(str name, struct one_copy_place place, struct one_copy_lock *lock);
-
-// A desktop app's claim: holds the lock called name for the rest of the process's life, or, when
-// another copy holds it, brings that copy's window forward (one_copy_focus_running) and exits 0.
-// status_failed is a lock that couldn't be checked, which the app logs and runs on; it is never
-// one_copy_already_open.
-STATUS enum status one_copy_claim_or_focus(str name, struct one_copy_place place, struct error *err);
 
 // Brings the window of the copy holding name forward: its visible top-level window, restored if
 // minimized. false when it found none: nobody holds the lock, the holder has no window yet, or

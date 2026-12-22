@@ -3,7 +3,6 @@
 #include "base/ascii.h"
 #include "platform.h"
 
-#include <stdlib.h>
 #include <string.h>
 
 void one_copy_folder(struct buf *out, str runtime, str cache, str home) {
@@ -300,17 +299,6 @@ bool one_copy_claim_or_say(str name, struct one_copy_place place, struct one_cop
     return one_copy_claim_or_say_within(name, place, one_copy_retry_ms, lock);
 }
 
-void one_copy_claim_or_exit_within(str name, struct one_copy_place place, uint32_t wait_ms) {
-    struct one_copy_lock lock; // held for the process's life
-    if (!one_copy_claim_or_say_within(name, place, wait_ms, &lock)) {
-        exit(1);
-    }
-}
-
-void one_copy_claim_or_exit(str name, struct one_copy_place place) {
-    one_copy_claim_or_exit_within(name, place, one_copy_retry_ms);
-}
-
 bool one_copy_focus_running(str name, struct one_copy_place place) {
     char *full;
     size_t size;
@@ -321,17 +309,4 @@ bool one_copy_focus_running(str name, struct one_copy_place place) {
     bool focused = platform_instance_focus(full);
     ALLOC_DROP(alloc_heap(), full, size);
     return focused;
-}
-
-STATUS enum status one_copy_claim_or_focus(str name, struct one_copy_place place, struct error *err) {
-    struct one_copy_lock lock;
-    enum one_copy_why why;
-    if (one_copy_claim(name, place, &lock, &why, err) == status_ok) {
-        return status_ok; // held for the process's life
-    }
-    if (why == one_copy_already_open) {
-        (void)one_copy_focus_running(name, place);
-        exit(0);
-    }
-    return status_failed;
 }

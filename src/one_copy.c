@@ -273,6 +273,21 @@ void one_copy_drop(struct one_copy_lock *lock) {
     platform_instance_release(&lock->os);
 }
 
+// name's word on the stderr of the tab it runs in, in one write; one that fails is let go.
+static void one_copy_say(str name, const char *before, const char *why, const char *after) {
+    struct buf line;
+    buf_init(&line, alloc_heap());
+    buf_put(&line, name);
+    buf_format(&line, "%s%s%s\n", before, why, after);
+    struct error ignored;
+    (void)platform_stderr_write(buf_str(&line), &ignored);
+    buf_drop(&line);
+}
+
+static void one_copy_say_unchecked(str name, const struct error *err) {
+    one_copy_say(name, ": couldn't check for another open copy (", err->text, "); starting anyway");
+}
+
 bool one_copy_claim_or_say_within(str name, struct one_copy_place place, uint32_t wait_ms,
                                   struct one_copy_lock *lock) {
     enum one_copy_why why;
@@ -280,23 +295,31 @@ bool one_copy_claim_or_say_within(str name, struct one_copy_place place, uint32_
     if (one_copy_claim_within(name, place, wait_ms, lock, &why, &err) == status_ok) {
         return true;
     }
-    platform_process_stderr(name);
     if (why == one_copy_already_open) {
-        static const char open[] = " is already open\n";
-        platform_process_stderr((str){open, sizeof open - 1});
+        one_copy_say(name, " is already open", "", "");
         return false;
     }
-    static const char couldnt[] = ": couldn't check for another open copy (";
-    static const char anyway[] = "); starting anyway\n";
-    str text = error_text(&err);
-    platform_process_stderr((str){couldnt, sizeof couldnt - 1});
-    platform_process_stderr(text);
-    platform_process_stderr((str){anyway, sizeof anyway - 1});
+    one_copy_say_unchecked(name, &err);
     return true;
 }
 
 bool one_copy_claim_or_say(str name, struct one_copy_place place, struct one_copy_lock *lock) {
     return one_copy_claim_or_say_within(name, place, one_copy_retry_ms, lock);
+}
+
+STATUS enum status one_copy_claim_or_refuse(str name, struct one_copy_place place, struct one_copy_lock *lock,
+                                            struct error *err) {
+    enum one_copy_why why;
+    struct error e;
+    if (one_copy_claim(name, place, lock, &why, &e) == status_ok) {
+        return status_ok;
+    }
+    if (why == one_copy_already_open) {
+        error_set(err, "another copy is already open");
+        return status_failed;
+    }
+    one_copy_say_unchecked(name, &e);
+    return status_ok;
 }
 
 bool one_copy_focus_running(str name, struct one_copy_place place) {

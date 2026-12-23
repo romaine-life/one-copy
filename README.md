@@ -41,6 +41,7 @@ one_copy_drop(&lock);
 | Call | Does |
 | --- | --- |
 | `one_copy_claim_or_say(str name, struct one_copy_place place, struct one_copy_lock *lock)` | `true` with the lock held; `false`, with `<name> is already open` on stderr, when another copy holds it, for the run to return 1 |
+| `one_copy_claim_or_refuse(str name, struct one_copy_place place, struct one_copy_lock *lock, struct error *err)` | The same for an app whose run answers with an error: `another copy is already open` in `err`, nothing said |
 | `one_copy_claim(str name, struct one_copy_place place, struct one_copy_lock *lock, enum one_copy_why *why, struct error *err)` | The lock as a value: `status_failed` with `one_copy_already_open` when another copy holds it ([when it answers](#the-lock)), `one_copy_bad_name` or `one_copy_os` otherwise |
 | `one_copy_drop(struct one_copy_lock *lock)` | Lets it go before the process ends |
 | `one_copy_folder(struct buf *out, str runtime, str cache, str home)` | The folder for `place.folder` on macOS and Linux, from the environment's values its caller read; nothing on Windows |
@@ -75,8 +76,8 @@ wrong with the name, or `lock <full name>: <the OS's words> (os error <n>)`.
   mutex, the recorded id, the flock and the window search are platform's, moved there from
   one-copy's own `src/os.c` on 2026-12-19. one-copy names the lock, keeps its lists and says what
   happened.
-- **stderr is written as bytes** (platform's `platform_process_stderr`: `WriteFile`, `write`), so the line ends in `\n` on Windows too,
-  as the Rust's `eprintln!` wrote it.
+- **Its word goes to the stderr of the tab the app runs in** (`platform_stderr_write`), its line ended by `\n`
+  on Windows too.
 
 ## The lock
 

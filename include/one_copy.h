@@ -70,10 +70,15 @@ void one_copy_drop(struct one_copy_lock *lock);
 
 // An app's claim (kb c-world-is-one-process): true with *lock held, which the app lets go with
 // one_copy_drop when its run ends; false when another copy holds it (in this process or another),
-// with "<name> is already open" said on stderr, for the app to return 1. A lock that can't be
+// with "<name> is already open" said on the stderr of the tab the app runs in, for the app to return 1. A lock that can't be
 // checked at all is reported on stderr and is true, with *lock holding nothing (dropping it is
 // harmless): a lock that fails never keeps him out of his app.
 bool one_copy_claim_or_say(str name, struct one_copy_place place, struct one_copy_lock *lock);
+
+// The same for an app whose run answers with an error: status_failed with err "another copy is already
+// open" and nothing said when another copy holds it, for the app to say as its own.
+STATUS enum status one_copy_claim_or_refuse(str name, struct one_copy_place place, struct one_copy_lock *lock,
+                                            struct error *err);
 
 // Brings the window of the copy holding name forward: its visible top-level window, restored if
 // minimized. false when it found none: nobody holds the lock, the holder has no window yet, or

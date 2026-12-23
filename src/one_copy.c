@@ -1,7 +1,10 @@
 // The claim: a checked name, the scope, and the wait around the OS's lock (ix/platform's instance.h).
 #include "one_copy_os.h"
 #include "base/ascii.h"
-#include "platform.h"
+#include "platform/file.h"
+#include "platform/instance.h"
+#include "platform/thread.h"
+#include "platform/tty.h"
 
 #include <string.h>
 
